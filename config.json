@@ -3,5 +3,6 @@
   "accentColor": "#8B5CF6",
   "emojis": {
     "bot": "🤖"
-  }
+  },
+  "lockStaffRoleId": ""
 }
