@@ -1,38 +1,33 @@
 # hoe-bot
 
-Bot inicial personalizável para Discord, com painel de suporte construído usando **Components V2** e suporte a emojis personalizados.
+Base personalizável para o bot do seu servidor Discord. **Ainda não há comandos ou funcionalidades de servidor implementados** — você vai me dizer quais quer criar.
 
-## O que já está pronto
+## Base pronta
 
-- Comando `/ticket painel` para publicar o painel de suporte.
-- Painel e mensagem inicial do ticket feitos com Components V2.
-- Botão para abrir um canal privado por ticket; evita tickets duplicados do mesmo membro.
-- Botão para fechar o ticket, que arquiva o canal removendo o acesso do autor (não apaga mensagens).
-- Nome, cor, cargo de suporte, categoria e emojis configuráveis em `config.json`.
+- Inicialização com `discord.js` e Node.js 20+.
+- Configuração do nome do servidor, cor de destaque e emojis em `config.json`.
+- Utilitários para montar mensagens com **Components V2** e interpretar emojis Unicode ou personalizados.
+- Estrutura pronta para adicionar os comandos e recursos que você especificar depois.
 
 ## Configuração
 
-1. Instale Node.js 20 ou superior.
-2. Crie uma aplicação e um bot no [Discord Developer Portal](https://discord.com/developers/applications).
-3. Copie `.env.example` para `.env` e preencha `DISCORD_TOKEN` e `CLIENT_ID`. Durante o desenvolvimento, informe também o `GUILD_ID` para registrar o comando imediatamente no seu servidor.
-4. Edite `config.json`. `supportRoleId` e `ticketCategoryId` são opcionais; para preenchê-los, ative o Modo Desenvolvedor do Discord e copie os IDs correspondentes.
-5. Convide o bot com os escopos `bot` e `applications.commands`. Ele precisa poder ver o servidor, enviar mensagens e gerenciar canais. Dê ao cargo do bot a permissão **Gerenciar canais**.
-6. Execute:
+1. Crie uma aplicação e um bot no [Discord Developer Portal](https://discord.com/developers/applications).
+2. Copie `.env.example` para `.env` e preencha `DISCORD_TOKEN`.
+3. Ajuste `config.json` e instale/inicie o bot:
 
    ```bash
    npm install
-   npm run deploy
    npm start
    ```
 
-7. No servidor, use `/ticket painel` (é necessário ter **Gerenciar servidor**).
-
-Sem `GUILD_ID`, o comando é registrado globalmente e pode levar algum tempo para aparecer. Mantenha `.env` privado e nunca publique o token do bot.
+Convide o bot para o servidor com os escopos e permissões que as funcionalidades futuras precisarem. Nunca compartilhe ou publique seu token.
 
 ## Emojis personalizados
 
-Em `config.json`, informe o emoji padrão em Unicode ou cole a forma textual do emoji personalizado, por exemplo `:nome:123456789012345678` ou `<:nome:123456789012345678>`. Para emojis animados, use `<a:nome:123456789012345678>`. O bot precisa conseguir usar o emoji no servidor onde o painel será publicado.
+Você pode guardar emojis em `config.json` como Unicode ou usar a forma textual de emoji personalizado, por exemplo `<:nome:123456789012345678>` ou `<a:nome:123456789012345678>` para animado. O utilitário em `src/components.js` converte esses formatos para os dados aceitos pelo discord.js.
 
-## Personalização
+## Próximos passos
 
-Altere `serverName`, `ticketDescription`, `accentColor`, `ticketOpenEmoji` e `ticketCloseEmoji` em `config.json`. O código fica em `src/`; os comandos de barra ficam em `src/commands/`.
+Quando quiser, envie cada comando ou recurso que deseja, incluindo o nome, o que deve fazer, quem pode usar e como deve aparecer. Vou implementar somente o que você pedir.
+
+> Se o comando `/ticket` da versão anterior já tiver sido registrado no Discord, esta atualização do código não o remove automaticamente do servidor. Ele deve ser removido da aplicação no Discord Developer Portal antes de uso.

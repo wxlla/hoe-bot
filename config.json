@@ -1,9 +1,7 @@
 {
   "serverName": "Minha comunidade",
   "accentColor": "#8B5CF6",
-  "supportRoleId": "",
-  "ticketCategoryId": "",
-  "ticketOpenEmoji": "🎫",
-  "ticketCloseEmoji": "🔒",
-  "ticketDescription": "Precisa de ajuda? Abra um ticket e nossa equipe vai falar com você aqui."
+  "emojis": {
+    "bot": "🤖"
+  }
 }

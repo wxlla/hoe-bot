@@ -2,11 +2,10 @@
   "name": "hoe-bot",
   "version": "1.0.0",
   "private": true,
-  "description": "Discord community bot with customizable Components V2 ticket panels.",
+  "description": "Customizable Discord bot foundation with Components V2 support.",
   "main": "src/index.js",
   "scripts": {
-    "start": "node src/index.js",
-    "deploy": "node src/deploy-commands.js"
+    "start": "node src/index.js"
   },
   "engines": {
     "node": ">=20.0.0"
