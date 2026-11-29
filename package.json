@@ -2,10 +2,11 @@
   "name": "hoe-bot",
   "version": "1.0.0",
   "private": true,
-  "description": "Customizable Discord bot foundation with Components V2 support.",
+  "description": "Customizable Discord bot with voice traffic monitoring and moderation commands.",
   "main": "src/index.js",
   "scripts": {
-    "start": "node src/index.js"
+    "start": "node src/index.js",
+    "deploy": "node src/deploy-commands.js"
   },
   "engines": {
     "node": ">=20.0.0"

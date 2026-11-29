@@ -1,24 +1,28 @@
 # hoe-bot
 
-Base personalizável para o bot do seu servidor Discord. Recursos são implementados conforme você os solicita.
+Bot Discord em JavaScript com discord.js v14, monitoramento de call e comando de banimento `h!ban` e `/ban`.
 
-## Recurso atual: monitoramento de call (Parte 1)
+## Banimento
 
-- Escuta mudanças reais de canal por `voiceStateUpdate` (entrar, sair ou trocar de call).
-- Consulta Audit Log para distinguir saída espontânea de desconexão manual e movimentação por moderador.
-- Trata erros da API/permissão `ViewAuditLog` com log completo sem derrubar o bot.
-- Esta etapa ainda registra os eventos no console. Os cards Components V2 e o envio para o canal configurado serão adicionados na Parte 2.
+- `h!ban <menção/ID/nome/tag> [motivo]`
+- `/ban usuario:<usuário> motivo:<opcional>`
+- Motivo padrão: `Não informado`.
+- Verifica a permissão `BanMembers`, a hierarquia do bot e a do moderador.
+- Tenta avisar o usuário por DM usando um container Components V2 antes de banir. Se a DM estiver fechada, o banimento continua.
+- A confirmação é enviada no canal do comando.
 
-## Configuração
+Para usar a pesquisa por nome no prefixo, ative **Server Members Intent** e **Message Content Intent** no Discord Developer Portal. O prefixo usa `h!`. Para usuários que não estão no servidor, use o ID.
 
-1. Crie uma aplicação e um bot no [Discord Developer Portal](https://discord.com/developers/applications).
-2. Copie `.env.example` para `.env` e preencha `DISCORD_TOKEN`.
-3. Convide o bot para o servidor e conceda a permissão `View Audit Log`, além das permissões necessárias para as próximas etapas.
-4. Instale e inicie:
+## Registrar o comando de barra
 
-   ```bash
-   npm install
-   npm start
-   ```
+Configure `DISCORD_TOKEN`, `CLIENT_ID` e opcionalmente `GUILD_ID` no `.env`, depois rode:
 
-Nunca compartilhe ou publique seu token. A intenção `GuildVoiceStates` já está habilitada no cliente.
+```bash
+npm install
+npm run deploy
+npm start
+```
+
+Convide o bot com os escopos `bot` e `applications.commands`, e conceda a ele `Ban Members`. O bot também precisa estar acima do alvo na hierarquia de cargos. Nunca compartilhe o token.
+
+O bot mantém o listener de call existente. Os eventos de call continuam sendo registrados no console até a etapa de envio dos cards Components V2 ser concluída.
