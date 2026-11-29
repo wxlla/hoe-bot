@@ -3,6 +3,8 @@ require('dotenv').config();
 const { Client, Events, GatewayIntentBits, PermissionFlagsBits } = require('discord.js');
 const { attachVoiceTrafficListener } = require('./voice-traffic');
 const { executeBan, handlePrefixBan } = require('./ban');
+const { executeLockAction, logLockError } = require('./lock');
+const config = require('../config.json');
 
 const token = process.env.DISCORD_TOKEN;
 if (!token) {
@@ -23,7 +25,6 @@ client.once(Events.ClientReady, (readyClient) => {
   console.log(`Bot conectado como ${readyClient.user.tag}.`);
 });
 
-// Monitoramento de call (Parte 1 já existente).
 attachVoiceTrafficListener(client, (event) => {
   console.log('[voice-traffic] Evento identificado:', {
     type: event.type,
@@ -37,29 +38,54 @@ attachVoiceTrafficListener(client, (event) => {
 });
 
 client.on(Events.InteractionCreate, async (interaction) => {
-  if (!interaction.isChatInputCommand() || interaction.commandName !== 'ban') return;
+  if (!interaction.isChatInputCommand()) return;
 
   try {
     if (!interaction.inGuild()) {
       return interaction.reply({ content: 'Este comando só pode ser usado em um servidor.', ephemeral: true });
     }
 
-    const targetUser = interaction.options.getUser('usuario', true);
-    const reason = interaction.options.getString('motivo') || 'Não informado';
-    await interaction.deferReply({ ephemeral: true });
+    if (interaction.commandName === 'ban') {
+      const targetUser = interaction.options.getUser('usuario', true);
+      const reason = interaction.options.getString('motivo') || 'Não informado';
+      await interaction.deferReply({ ephemeral: true });
 
-    const result = await executeBan({
-      guild: interaction.guild,
-      moderator: interaction.member,
-      targetUser,
-      reason,
-      client,
+      const result = await executeBan({
+        guild: interaction.guild,
+        moderator: interaction.member,
+        targetUser,
+        reason,
+        client,
+      });
+
+      await interaction.editReply(result.message);
+      return;
+    }
+
+    if (interaction.commandName === 'lock' || interaction.commandName === 'unlock') {
+      await interaction.deferReply({ ephemeral: true });
+      const locked = interaction.commandName === 'lock';
+      const reason = interaction.options.getString('motivo') || 'Não informado';
+
+      const result = await executeLockAction({
+        channel: interaction.channel,
+        member: interaction.member,
+        config,
+        locked,
+        reason,
+      });
+
+      await interaction.editReply(result.message);
+    }
+  } catch (err) {
+    console.error('[interaction] Erro ao processar comando:', {
+      message: err?.message,
+      code: err?.code,
+      rawError: err?.rawError,
+      stack: err?.stack,
     });
 
-    await interaction.editReply(result.message);
-  } catch (error) {
-    console.error('[ban] Erro no comando de barra:', error);
-    const content = 'Não foi possível concluir o banimento. Confira as permissões e a hierarquia de cargos do bot.';
+    const content = 'Não foi possível concluir a ação. Confira as permissões do bot.';
     if (interaction.deferred || interaction.replied) {
       await interaction.editReply(content).catch(() => {});
     } else {
@@ -69,14 +95,46 @@ client.on(Events.InteractionCreate, async (interaction) => {
 });
 
 client.on(Events.MessageCreate, async (message) => {
-  if (message.author.bot || !message.guild || !message.content.startsWith('h!ban')) return;
-  if (message.content.length > 4 && !/^h!ban(?:\s|$)/i.test(message.content)) return;
+  if (message.author.bot || !message.guild) return;
 
   try {
-    await handlePrefixBan(message, client);
-  } catch (error) {
-    console.error('[ban] Erro no comando de prefixo:', error);
-    await message.reply('Não foi possível concluir o banimento. Confira as permissões e a hierarquia de cargos do bot.').catch(() => {});
+    if (/^h!ban(?:\s|$)/i.test(message.content)) {
+      await handlePrefixBan(message, client);
+      return;
+    }
+
+    if (/^h!lock(?:\s|$)/i.test(message.content)) {
+      const reason = message.content.trim().split(/\s+/).slice(1).join(' ').trim() || 'Não informado';
+      const result = await executeLockAction({
+        channel: message.channel,
+        member: message.member,
+        config,
+        locked: true,
+        reason,
+      });
+      await message.reply(result.message).catch(() => {});
+      return;
+    }
+
+    if (/^h!unlock(?:\s|$)/i.test(message.content)) {
+      const reason = message.content.trim().split(/\s+/).slice(1).join(' ').trim() || 'Não informado';
+      const result = await executeLockAction({
+        channel: message.channel,
+        member: message.member,
+        config,
+        locked: false,
+        reason,
+      });
+      await message.reply(result.message).catch(() => {});
+    }
+  } catch (err) {
+    console.error('[message] Erro ao processar comando de prefixo:', {
+      message: err?.message,
+      code: err?.code,
+      rawError: err?.rawError,
+      stack: err?.stack,
+    });
+    await message.reply('Não foi possível concluir a ação. Confira as permissões do bot.').catch(() => {});
   }
 });
 
