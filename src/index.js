@@ -7,6 +7,7 @@ const { executeBan, handlePrefixBan } = require('./ban');
 const { executeLockAction } = require('./lock');
 const { attachUnbanAllListener } = require('./unban-all');
 const { buildRulesCard, RULES_MANAGER_ROLE_ID, logRulesError } = require('./rules-ui');
+const { attachRoleManagerSystem } = require('./role-manager-system');
 
 const token = process.env.DISCORD_TOKEN;
 if (!token || token === 'your_bot_token') {
@@ -49,6 +50,7 @@ attachVoiceTrafficListener(client, (event) => {
 });
 
 attachUnbanAllListener(client, config);
+attachRoleManagerSystem(client, config);
 
 client.on(Events.InteractionCreate, async (interaction) => {
   if (!interaction.isChatInputCommand()) return;
