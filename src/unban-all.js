@@ -17,9 +17,13 @@ function isManager(member, config) {
 async function denyNonManager(interaction) {
   const denied = 'Apenas membros com o cargo **Manager** podem usar esta ação.';
   if (interaction.replied || interaction.deferred) {
-    await interaction.editReply({ content: denied, components: [] }).catch(() => {});
+    await interaction.editReply({ content: denied, components: [] }).catch((err) => {
+      logUnbanAllError('Falha ao responder negação de acesso.', err);
+    });
   } else {
-    await interaction.reply({ content: denied, ephemeral: true }).catch(() => {});
+    await interaction.reply({ content: denied, ephemeral: true }).catch((err) => {
+      logUnbanAllError('Falha ao responder negação de acesso.', err);
+    });
   }
 }
 
@@ -53,7 +57,9 @@ async function attachUnbanAllListener(client, config) {
       });
     } catch (err) {
       logUnbanAllError('Falha ao buscar a lista de banidos.', err);
-      await message.reply('Não foi possível consultar a lista de banidos.').catch(() => {});
+      await message.reply('Não foi possível consultar a lista de banidos.').catch((sendErr) => {
+        logUnbanAllError('Falha ao enviar mensagem de erro da busca.', sendErr);
+      });
     }
   });
 
@@ -89,10 +95,23 @@ async function attachUnbanAllListener(client, config) {
       let successCount = 0;
       for (const [userId] of bans) {
         try {
-          await interaction.guild.members.unban(userId, 'Comando h!unban_all por Manager');
+          // GuildBanManager.remove is the direct discord.js v14 operation for removing a ban.
+          await interaction.guild.bans.remove(userId, 'Comando h!unban_all por Manager');
           successCount += 1;
         } catch (err) {
           logUnbanAllError(`Falha ao desbanir o usuário ${userId}.`, err);
+
+          // A concurrent action may already have removed this ban. Count it as completed
+          // only when a follow-up check confirms it is no longer present.
+          try {
+            await interaction.guild.bans.fetch({ user: userId });
+          } catch (verifyErr) {
+            if (verifyErr?.code === 10026 || verifyErr?.rawError?.code === 10026) {
+              successCount += 1;
+            } else {
+              logUnbanAllError(`Falha ao verificar o estado do ban de ${userId}.`, verifyErr);
+            }
+          }
         }
       }
 
@@ -107,12 +126,16 @@ async function attachUnbanAllListener(client, config) {
         await interaction.editReply({
           content: 'Não foi possível concluir o desbanimento em massa.',
           components: [],
-        }).catch(() => {});
+        }).catch((replyErr) => {
+          logUnbanAllError('Falha ao enviar erro final do desbanimento.', replyErr);
+        });
       } else {
         await interaction.reply({
           content: 'Não foi possível concluir o desbanimento em massa.',
           ephemeral: true,
-        }).catch(() => {});
+        }).catch((replyErr) => {
+          logUnbanAllError('Falha ao responder erro final do desbanimento.', replyErr);
+        });
       }
     }
   });
