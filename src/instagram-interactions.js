@@ -1,5 +1,7 @@
 'use strict';
 
+const fs = require('node:fs/promises');
+const path = require('node:path');
 const {
   ActionRowBuilder,
   ButtonBuilder,
@@ -9,11 +11,10 @@ const {
   TextInputBuilder,
   TextInputStyle,
   WebhookClient,
+  AttachmentBuilder,
   PermissionFlagsBits,
 } = require('discord.js');
 const {
-  INSTAGRAM_APPROVAL_CHANNEL_ID,
-  INSTAGRAM_EMOJIS,
   INSTAGRAM_FEED_CHANNEL_ID,
   INSTAGRAM_MANAGER_ROLE_ID,
   MessageFlags,
@@ -42,6 +43,17 @@ const {
 
 const ACTION_ERROR = 'Ocorreu um erro ao processar esta ação do Insta.';
 const WEBHOOK_NAME = 'Instagram Feed';
+const MEDIA_DIRECTORY = path.resolve(__dirname, '..', 'data', 'instagram-media');
+const MAX_MEDIA_BYTES = 20 * 1024 * 1024;
+const CDN_HOSTS = new Set(['cdn.discordapp.com', 'media.discordapp.net']);
+
+function logStageError(stage, err, postId) {
+  console.error(`[instagram:aprovar] etapa=${stage} post=${postId}`, {
+    message: err?.message,
+    code: err?.code,
+    rawError: err?.rawError,
+  });
+}
 
 function getPostId(customId) {
   const match = String(customId).match(/^insta:(?:approve|reject|like|comment|options|likes|comments|trash):(\d+)$/);
@@ -50,7 +62,6 @@ function getPostId(customId) {
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
-// Interaction.member pode ser GuildMember (roles.cache) ou o objeto bruto da API (roles: string[]).
 function isStaff(member, interaction) {
   const roles = member?.roles;
   const hasManagerRole = roles?.cache?.has?.(INSTAGRAM_MANAGER_ROLE_ID) ||
@@ -87,22 +98,54 @@ async function getOrCreateFeedWebhook(client, channel) {
     return new WebhookClient({ id: owned.id, token: owned.token });
   }
 
-  const created = await channel.createWebhook({
-    name: WEBHOOK_NAME,
-    reason: 'Publicações aprovadas do Instagram do bot',
-  });
+  const permissions = channel.permissionsFor(client.user);
+  if (!permissions?.has(PermissionFlagsBits.ManageWebhooks)) {
+    throw new Error('Falta a permissão Gerenciar Webhooks no canal do feed.');
+  }
+  const created = await channel.createWebhook({ name: WEBHOOK_NAME, reason: 'Publicações aprovadas do Instagram do bot' });
   if (!created.token) throw new Error('Discord não retornou o token do webhook criado.');
   setInstagramSetting('feed_webhook_id', created.id);
   setInstagramSetting('feed_webhook_token', created.token);
   return new WebhookClient({ id: created.id, token: created.token });
 }
 
+function safeFilename(value) {
+  const filename = path.basename(String(value || 'instagram-image.png')).replace(/[^a-zA-Z0-9._-]/g, '_');
+  return filename || 'instagram-image.png';
+}
+
+async function readPostImage(post) {
+  if (post.media_path) {
+    const resolved = path.resolve(post.media_path);
+    if (!resolved.startsWith(`${MEDIA_DIRECTORY}${path.sep}`)) {
+      throw new Error('O caminho da imagem salvo no post é inválido.');
+    }
+    const buffer = await fs.readFile(resolved);
+    if (!buffer.length || buffer.length > MAX_MEDIA_BYTES) throw new Error('Imagem local vazia ou maior que 20 MB.');
+    return { buffer, filename: safeFilename(post.media_filename || path.basename(resolved)) };
+  }
+
+  // Compatibilidade com pendências antigas sem arquivo local: só aceita hosts CDN do Discord.
+  const url = new URL(post.media_url);
+  if (url.protocol !== 'https:' || !CDN_HOSTS.has(url.hostname)) {
+    throw new Error('A pendência não tem imagem local e o URL de mídia não é um CDN seguro do Discord.');
+  }
+  const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+  if (!response.ok) throw new Error(`Download da imagem falhou (HTTP ${response.status}).`);
+  const contentType = response.headers.get('content-type')?.split(';')[0].toLowerCase();
+  const extensions = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/gif': '.gif', 'image/webp': '.webp' };
+  const extension = extensions[contentType];
+  if (!extension) throw new Error(`Tipo de mídia não suportado: ${contentType || 'desconhecido'}.`);
+  const buffer = Buffer.from(await response.arrayBuffer());
+  if (!buffer.length || buffer.length > MAX_MEDIA_BYTES) throw new Error('Imagem vazia ou maior que 20 MB.');
+  return { buffer, filename: `instagram-${post.id}${extension}` };
+}
+
 async function refreshFeedPost(client, postId) {
   const post = getInstagramPostWithAccount(postId);
   if (!post || post.status !== 'published' || !post.message_id) throw new Error('Post publicado não encontrado.');
   const counts = getInstagramCounts(postId);
-  const webhook = webhookFor(post);
-  await webhook.editMessage(post.message_id, {
+  await webhookFor(post).editMessage(post.message_id, {
     components: [buildInstagramPostCard({
       guild: client.guilds.cache.get(post.guild_id) || null,
       account: toAccount(post),
@@ -128,40 +171,72 @@ async function cleanupApprovalMessage(client, post) {
   }
 }
 
-async function publishApprovedPost(client, interaction, post) {
-  const channel = await client.channels.fetch(INSTAGRAM_FEED_CHANNEL_ID);
-  if (!channel || ![ChannelType.GuildText, ChannelType.GuildAnnouncement].includes(channel.type)) {
-    throw new Error('Canal do feed inválido ou não encontrado.');
-  }
-  const webhook = await getOrCreateFeedWebhook(client, channel);
-  const account = getInstagramAccount(post.user_id);
-  if (!account) throw new Error('Conta do autor não encontrada no SQLite.');
-  const sent = await webhook.send({
-    username: `@${account.handle}`.slice(0, 80),
-    avatarURL: account.avatar_url || undefined,
-    components: [buildInstagramPostCard({
-      guild: interaction.guild,
-      account,
-      mediaUrl: post.media_url,
-      caption: post.caption,
-      likes: 0,
-      comments: 0,
-      postId: post.id,
-    })],
-    flags: MessageFlags.IsComponentsV2,
-    allowedMentions: { parse: [] },
-  });
+async function publishApprovedPost(client, interaction, post, account) {
+  let stage = 'etapa_1_db';
+  try {
+    // Account came from the joined pending-post lookup; recover from Discord if old data is incomplete.
+    const discordUser = await client.users.fetch(post.user_id).catch((err) => {
+      logInstagramError('Fallback de usuário do autor falhou.', err);
+      return null;
+    });
+    const username = String(account?.handle || discordUser?.username || post.user_id).slice(0, 80);
+    const avatarURL = account?.avatar_url || discordUser?.displayAvatarURL({ extension: 'png', size: 256 }) || undefined;
+    const safeAccount = {
+      user_id: post.user_id,
+      handle: account?.handle || discordUser?.username || post.user_id,
+      display_name: account?.display_name || discordUser?.globalName || discordUser?.username || post.user_id,
+      avatar_url: avatarURL,
+    };
 
-  const saved = publishInstagramPost({
-    postId: post.id,
-    feedChannelId: channel.id,
-    webhookId: webhook.id,
-    webhookToken: webhook.token,
-    messageId: sent.id,
-  });
-  if (!saved) {
-    await webhook.deleteMessage(sent.id).catch((err) => logInstagramError('Falha ao remover publicação duplicada.', err));
-    throw new Error('A pendência já foi processada por outra interação.');
+    stage = 'etapa_2_preparar_midia';
+    const media = await readPostImage(post);
+
+    stage = 'etapa_3_obter_webhook';
+    if (!INSTAGRAM_FEED_CHANNEL_ID || INSTAGRAM_FEED_CHANNEL_ID.startsWith('COLOQUE_AQUI')) {
+      throw new Error('INSTAGRAM_FEED_CHANNEL_ID não foi configurado com um ID de canal válido.');
+    }
+    const channel = await client.channels.fetch(INSTAGRAM_FEED_CHANNEL_ID);
+    if (!channel || ![ChannelType.GuildText, ChannelType.GuildAnnouncement].includes(channel.type)) {
+      throw new Error(`Canal de feed inválido ou inacessível: ${INSTAGRAM_FEED_CHANNEL_ID}.`);
+    }
+    const webhook = await getOrCreateFeedWebhook(client, channel);
+
+    stage = 'etapa_4_enviar_feed';
+    const sent = await webhook.send({
+      username,
+      avatarURL,
+      files: [new AttachmentBuilder(media.buffer, { name: media.filename })],
+      components: [buildInstagramPostCard({
+        guild: interaction.guild,
+        account: safeAccount,
+        mediaUrl: `attachment://${media.filename}`,
+        caption: post.caption,
+        likes: 0,
+        comments: 0,
+        postId: post.id,
+      })],
+      flags: MessageFlags.IsComponentsV2,
+      allowedMentions: { parse: [] },
+    });
+
+    stage = 'etapa_5_salvar_post';
+    const saved = publishInstagramPost({
+      postId: post.id,
+      feedChannelId: channel.id,
+      webhookId: webhook.id,
+      webhookToken: webhook.token,
+      messageId: sent.id,
+    });
+    if (!saved) {
+      await webhook.deleteMessage(sent.id).catch((err) => logInstagramError('Falha ao remover envio não registrado.', err));
+      throw new Error(`SQLite não atualizou o post ${post.id}; a pendência pode já ter sido processada.`);
+    }
+
+    return { webhook, sent };
+  } catch (err) {
+    logStageError(stage, err, post.id);
+    err.instagramStage = stage;
+    throw err;
   }
 }
 
@@ -181,8 +256,70 @@ function sendComponentsV2(interaction, components) {
   });
 }
 
+async function replyApprovalFailure(interaction, stage, err) {
+  const reason = `${err?.code ? `${err.code}: ` : ''}${err?.message || 'erro desconhecido'}`.slice(0, 350);
+  const response = `Falha em ${stage}: ${reason}`;
+  try {
+    if (interaction.deferred || interaction.replied) await interaction.followUp({ content: response, ephemeral: true });
+    else await interaction.reply({ content: response, ephemeral: true });
+  } catch (replyErr) {
+    logInstagramError('Falha ao exibir erro de aprovação ao staff.', replyErr);
+  }
+}
+
+async function handleApprovalButton(client, interaction, action, postId) {
+  let stage = 'buscar_pendencia';
+  let pending = null;
+  try {
+    if (!isStaff(interaction.member, interaction)) {
+      await interaction.reply({ content: 'Apenas a staff pode analisar publicações.', ephemeral: true });
+      return true;
+    }
+
+    // Confirma a interação primeiro para não expirar enquanto buscamos SQLite/webhook.
+    if (!interaction.deferred && !interaction.replied) {
+      stage = 'defer_interacao';
+      await interaction.deferUpdate();
+    }
+
+    stage = 'buscar_pendencia';
+    pending = getInstagramPostWithAccount(postId);
+    if (!pending || pending.status !== 'pending') {
+      await interaction.followUp({ content: 'Esta pendência não existe mais ou já foi processada.', ephemeral: true });
+      return true;
+    }
+
+    if (action === 'reject') {
+      stage = 'remover_pendencia';
+      const removed = rejectInstagramPost(postId);
+      if (!removed) throw new Error('SQLite não removeu a pendência (já processada?).');
+      stage = 'limpar_aprovacao';
+      await interaction.message.delete();
+      await interaction.followUp({ content: 'Publicação recusada e removida da fila.', ephemeral: true });
+      return true;
+    }
+
+    await publishApprovedPost(client, interaction, pending, toAccount(pending));
+
+    // A aprovação só é removida depois do webhook enviar e do SQLite registrar a mensagem.
+    stage = 'etapa_4_apagar_aprovacao';
+    try {
+      await interaction.message.delete();
+    } catch (err) {
+      logStageError(stage, err, postId);
+      await cleanupApprovalMessage(client, pending);
+    }
+    await interaction.followUp({ content: 'Publicação aprovada e enviada ao feed.', ephemeral: true });
+    return true;
+  } catch (err) {
+    const failedStage = err?.instagramStage || stage;
+    logStageError(failedStage, err, postId);
+    await replyApprovalFailure(interaction, failedStage, err);
+    return true;
+  }
+}
+
 async function handleButton(client, interaction) {
-  // Use um padrão estrito: impede IDs malformados ou colisões com outros componentes.
   const match = String(interaction.customId).match(/^insta:(approve|reject|like|comment|options|likes|comments|trash):(\d+)$/);
   if (!match) return false;
   const [, action] = match;
@@ -192,47 +329,22 @@ async function handleButton(client, interaction) {
     return true;
   }
 
+  if (action === 'approve' || action === 'reject') {
+    return handleApprovalButton(client, interaction, action, postId);
+  }
+
   const post = getInstagramPost(postId);
   if (!post) {
     await interaction.reply({ content: 'Este post não existe mais.', ephemeral: true });
     return true;
   }
 
-  if (action === 'approve' || action === 'reject') {
-    if (!isStaff(interaction.member, interaction)) {
-      await interaction.reply({ content: 'Apenas a staff pode analisar publicações.', ephemeral: true });
-      return true;
-    }
-    if (post.status !== 'pending') {
-      await interaction.reply({ content: 'Esta pendência já foi processada.', ephemeral: true });
-      return true;
-    }
-
-    // Confirma a interação imediatamente antes de acessar SQLite, canais ou Webhooks.
-    await interaction.deferUpdate();
-    if (action === 'approve') {
-      await publishApprovedPost(client, interaction, post);
-    } else {
-      const removed = rejectInstagramPost(post.id);
-      if (!removed) throw new Error(`Pendência ${post.id} já processada ou removida.`);
-    }
-    await cleanupApprovalMessage(client, post);
-    await interaction.followUp({
-      content: action === 'approve' ? 'Publicação aprovada e enviada ao feed.' : 'Publicação recusada e removida da fila.',
-      ephemeral: true,
-    });
-    return true;
-  }
-
   if (action === 'like') {
     if (post.status !== 'published') throw new Error('O post não está publicado.');
     const user = interaction.user;
-    upsertInstagramAccount({
-      userId: user.id,
-      handle: user.username || user.id,
+    upsertInstagramAccount({ userId: user.id, handle: user.username || user.id,
       displayName: user.globalName || user.username || user.id,
-      avatarUrl: user.displayAvatarURL({ extension: 'png', size: 256 }),
-    });
+      avatarUrl: user.displayAvatarURL({ extension: 'png', size: 256 }) });
     await interaction.deferUpdate();
     toggleInstagramLike(post.id, user.id);
     await refreshFeedPost(client, post.id);
@@ -281,12 +393,9 @@ async function handleButton(client, interaction) {
     }
     await interaction.deferUpdate();
     await deletePostAndMessage(client, post);
-    if (interaction.isFromMessage()) {
-      await interaction.message.delete().catch((err) => logInstagramError('Falha ao fechar painel após excluir post.', err));
-    }
+    if (interaction.isFromMessage()) await interaction.message.delete().catch((err) => logInstagramError('Falha ao fechar painel após excluir post.', err));
     return true;
   }
-
   return false;
 }
 
@@ -299,14 +408,10 @@ async function handleCommentModal(client, interaction) {
     await interaction.reply({ content: 'Este post não existe mais.', ephemeral: true });
     return true;
   }
-
   const user = interaction.user;
-  upsertInstagramAccount({
-    userId: user.id,
-    handle: user.username || user.id,
+  upsertInstagramAccount({ userId: user.id, handle: user.username || user.id,
     displayName: user.globalName || user.username || user.id,
-    avatarUrl: user.displayAvatarURL({ extension: 'png', size: 256 }),
-  });
+    avatarUrl: user.displayAvatarURL({ extension: 'png', size: 256 }) });
   const body = interaction.fields.getTextInputValue('comment').trim();
   if (!body) {
     await interaction.reply({ content: 'O comentário não pode ficar vazio.', ephemeral: true });
@@ -320,21 +425,14 @@ async function handleCommentModal(client, interaction) {
 
 async function handleInstagramInteraction(client, interaction) {
   try {
-    if (interaction.isButton() && interaction.customId.startsWith('insta:')) {
-      return await handleButton(client, interaction);
-    }
-    if (interaction.isModalSubmit() && interaction.customId.startsWith('insta:')) {
-      return await handleCommentModal(client, interaction);
-    }
+    if (interaction.isButton() && interaction.customId.startsWith('insta:')) return await handleButton(client, interaction);
+    if (interaction.isModalSubmit() && interaction.customId.startsWith('insta:')) return await handleCommentModal(client, interaction);
     return false;
   } catch (err) {
     logInstagramDatabaseError('Falha ao tratar interação do Instagram.', err);
     try {
-      if (interaction.deferred || interaction.replied) {
-        await interaction.followUp({ content: ACTION_ERROR, ephemeral: true });
-      } else {
-        await interaction.reply({ content: ACTION_ERROR, ephemeral: true });
-      }
+      if (interaction.deferred || interaction.replied) await interaction.followUp({ content: ACTION_ERROR, ephemeral: true });
+      else await interaction.reply({ content: ACTION_ERROR, ephemeral: true });
     } catch (replyErr) {
       logInstagramError('Falha ao responder erro de interação.', replyErr);
     }
