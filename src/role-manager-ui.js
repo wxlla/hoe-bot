@@ -110,7 +110,9 @@ function buildRoleManagerPanel({ guild, executor, target, roles, page = 0, canMa
       new TextDisplayBuilder().setContent(
         `${formatRoleEmoji(guild, ROLE_MANAGER_CONFIG.emojis.currentRoles, '📋')} **Cargos atuais:** ${currentRoleList}`,
       ),
-    );
+    )
+    // Separa visualmente o resumo do alvo da lista e dos botões de gerenciamento.
+    .addSeparatorComponents(new SeparatorBuilder());
 
   for (const role of visibleRoles) {
     const canAdd = Boolean(canManageRole(role));
