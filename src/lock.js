@@ -52,15 +52,14 @@ function buildLockCard({ guild, locked, author }) {
   const titleEmoji = resolveCustomEmoji(guild, EMOJI_IDS.title, EMOJI_FALLBACKS.title);
   const authorEmoji = resolveCustomEmoji(guild, EMOJI_IDS.author, EMOJI_FALLBACKS.author);
   const reasonEmoji = resolveCustomEmoji(guild, EMOJI_IDS.reason, EMOJI_FALLBACKS.reason);
-  const actor = author || 'Staff';
 
-  // Sem accent color: remove a barra roxa lateral do container.
+  // Sem barra lateral: ContainerBuilder não recebe setAccentColor.
   return new ContainerBuilder()
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(`# ${titleEmoji} ${title}`))
     .addSeparatorComponents(new SeparatorBuilder())
     .addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(`${authorEmoji} **Autor:** ${actor}`),
-      new TextDisplayBuilder().setContent(`${reasonEmoji} **Motivo:** ${actor}`),
+      new TextDisplayBuilder().setContent(`${authorEmoji} **Autor:** ${author}`),
+      new TextDisplayBuilder().setContent(`${reasonEmoji} **Motivo:** ${author}`),
     );
 }
 
@@ -85,8 +84,7 @@ async function executeLockAction({ channel, member, config, locked }) {
       return { ok: false, message: 'O bot precisa da permissão **Gerenciar canais** neste canal.' };
     }
 
-    const everyoneId = channel.guild.roles.everyone.id;
-    await channel.permissionOverwrites.edit(everyoneId, {
+    await channel.permissionOverwrites.edit(channel.guild.roles.everyone.id, {
       SendMessages: locked ? false : null,
       SendMessagesInThreads: locked ? false : null,
       CreatePublicThreads: locked ? false : null,
@@ -98,7 +96,6 @@ async function executeLockAction({ channel, member, config, locked }) {
     const card = buildLockCard({ guild: channel.guild, locked, author: actor });
 
     await channel.send({ components: [card], flags: MessageFlags.IsComponentsV2 });
-    // O cartão já confirma a ação; callers não devem enviar uma confirmação duplicada.
     return { ok: true, message: '' };
   } catch (err) {
     logLockError(`Falha ao ${locked ? 'trancar' : 'destrancar'} canal ${channel.id}.`, err);

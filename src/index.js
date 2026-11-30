@@ -64,7 +64,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       });
 
       if (result.ok) {
-        // O card Components V2 no canal é a confirmação; apaga a resposta privada deferida.
+        // O card enviado ao canal é a única confirmação.
         await interaction.deleteReply();
       } else {
         await interaction.editReply(result.message);
@@ -104,7 +104,7 @@ client.on(Events.MessageCreate, async (message) => {
         locked,
       });
 
-      // Não responde à mensagem de comando quando o card já foi enviado.
+      // Sem resposta textual: o Components V2 já confirma a ação.
       if (!result.ok) await message.reply(result.message).catch(() => {});
     }
   } catch (err) {
