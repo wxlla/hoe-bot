@@ -26,34 +26,35 @@ function logCallUiError(stage, err) {
   });
 }
 
-// Discord custom emoji are sent by ID; use Unicode whenever it is not cached.
-function resolveCallEmoji(client, id, fallback) {
+// Resolve by the client's emoji cache; if missing, omit the custom emoji rather
+// than serializing an invalid ID. Text uses a neutral fallback glyph.
+function resolveCallEmoji(client, id, fallback = '•') {
   try {
     const emoji = client?.emojis?.cache?.get(id);
-    if (!emoji) return { name: fallback };
-    return { id: emoji.id, name: emoji.name, animated: emoji.animated };
+    if (!emoji) return { text: fallback, button: null };
+    return {
+      text: `<${emoji.animated ? 'a' : ''}:${emoji.name}:${emoji.id}>`,
+      button: { id: emoji.id, name: emoji.name, animated: emoji.animated },
+    };
   } catch (err) {
-    logCallUiError('resolve_emoji', err);
-    return { name: fallback };
+    logCallUiError('resolve_custom_emoji', err);
+    return { text: fallback, button: null };
   }
 }
 
-function emojiText(client, id, fallback) {
-  const emoji = resolveCallEmoji(client, id, fallback);
-  return emoji.id ? `<${emoji.animated ? 'a' : ''}:${emoji.name}:${emoji.id}>` : emoji.name;
-}
-
 function actionButton(client, id, label) {
-  return new ButtonBuilder()
+  const button = new ButtonBuilder()
     .setCustomId(`call:${id}`)
     .setLabel(label)
-    .setStyle(ButtonStyle.Secondary)
-    .setEmoji(resolveCallEmoji(client, CALL_EMOJI_IDS.action, '✏️'));
+    .setStyle(ButtonStyle.Secondary);
+  const customEmoji = resolveCallEmoji(client, CALL_EMOJI_IDS.action, '•').button;
+  if (customEmoji) button.setEmoji(customEmoji);
+  return button;
 }
 
-function sectionText(client, heading, lines, headingEmojiId, headingFallback) {
-  const actionEmoji = emojiText(client, CALL_EMOJI_IDS.action, '✏️');
-  const headingEmoji = emojiText(client, headingEmojiId, headingFallback);
+function sectionText(client, heading, lines, headingEmojiId, fallback) {
+  const actionEmoji = resolveCallEmoji(client, CALL_EMOJI_IDS.action, '•').text;
+  const headingEmoji = resolveCallEmoji(client, headingEmojiId, fallback).text;
   return new TextDisplayBuilder().setContent(
     `### ${headingEmoji} ${heading}\n` +
     lines.map(([label, description]) => `${actionEmoji} **${label}** — ${description}`).join('\n'),
@@ -63,7 +64,7 @@ function sectionText(client, heading, lines, headingEmojiId, headingFallback) {
 function buildCallManagementPanel(client, guild) {
   const iconURL = guild.iconURL({ extension: 'png', size: 256 }) ||
     client.user.displayAvatarURL({ extension: 'png', size: 256 });
-  const headerEmoji = emojiText(client, CALL_EMOJI_IDS.settings, '⚙️');
+  const headerEmoji = resolveCallEmoji(client, CALL_EMOJI_IDS.settings, '•').text;
   const header = new SectionBuilder()
     .addTextDisplayComponents(
       new TextDisplayBuilder().setContent(`## ${headerEmoji} Gerenciamento de Call`),
@@ -72,7 +73,7 @@ function buildCallManagementPanel(client, guild) {
     .setThumbnailAccessory(new ThumbnailBuilder().setURL(iconURL));
 
   const container = new ContainerBuilder()
-    .setAccentColor(0x9b59b6)
+    .setAccentColor(0x9b00ff)
     .addSectionComponents(header)
     .addSeparatorComponents(new SeparatorBuilder())
     .addTextDisplayComponents(sectionText(client, 'Configurações Gerais', [
