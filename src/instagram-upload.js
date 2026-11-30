@@ -1,53 +1,45 @@
-const { Events, ChannelType, PermissionFlagsBits } = require('discord.js');
+'use strict';
+
+const { ChannelType, Events, MessageFlags } = require('discord.js');
 const {
   INSTAGRAM_APPROVAL_CHANNEL_ID,
   INSTAGRAM_UPLOAD_CHANNEL_ID,
+  MessageFlags: ComponentFlags,
   buildApprovalCard,
   logInstagramError,
-  MessageFlags,
 } = require('./instagram-ui');
 const {
   createInstagramPendingPost,
+  logInstagramDatabaseError,
   updateApprovalMessage,
   upsertInstagramAccount,
-  getInstagramPost,
-  rejectInstagramPost,
-  logInstagramDatabaseError,
 } = require('./instagram-db');
 
 function getValidAttachment(message) {
   return message.attachments.find((attachment) =>
-    attachment.contentType?.startsWith('image/') ||
-    attachment.contentType?.startsWith('video/') ||
-    attachment.url,
-  );
-}
-
-function isManager(member) {
-  return Boolean(member?.roles?.cache?.has('1540876666929287318'));
+    attachment.contentType?.startsWith('image/') || attachment.contentType?.startsWith('video/'),
+  ) ?? null;
 }
 
 async function attachInstagramUploadListener(client) {
   client.on(Events.MessageCreate, async (message) => {
-    if (message.author.bot || !message.guild) return;
-    if (message.channelId !== INSTAGRAM_UPLOAD_CHANNEL_ID) return;
+    if (message.author.bot || !message.guild || message.channelId !== INSTAGRAM_UPLOAD_CHANNEL_ID) return;
 
     try {
       const attachment = getValidAttachment(message);
       if (!attachment) {
-        await message.reply('Envie uma imagem ou vídeo válido no canal de fotos.').catch((err) => {
-          logInstagramError('Falha ao informar mídia inválida.', err);
+        await message.reply('Envie uma imagem ou vídeo válido neste canal.').catch((err) => {
+          logInstagramError('Não foi possível informar mídia inválida.', err);
         });
         return;
       }
 
       const account = upsertInstagramAccount({
         userId: message.author.id,
-        handle: message.author.username,
-        displayName: message.member?.displayName ?? message.author.username,
+        handle: message.author.username || message.author.id,
+        displayName: message.member?.displayName || message.author.globalName || message.author.username,
         avatarUrl: message.author.displayAvatarURL({ extension: 'png', size: 256 }),
       });
-
       const caption = message.content?.trim() || '';
       const postId = createInstagramPendingPost({
         userId: account.user_id,
@@ -63,22 +55,22 @@ async function attachInstagramUploadListener(client) {
 
       const approvalMessage = await approvalChannel.send({
         components: [buildApprovalCard(postId, account, attachment.url, caption)],
-        flags: MessageFlags.IsComponentsV2,
+        flags: ComponentFlags.IsComponentsV2,
+        allowedMentions: { parse: [] },
       });
-
       updateApprovalMessage(postId, approvalChannel.id, approvalMessage.id);
-
-      // Mantém o canal de envio limpo depois que a publicação foi processada.
-      await message.delete().catch((err) => {
-        logInstagramError('Não foi possível apagar a mensagem do canal de envio.', err);
-      });
     } catch (err) {
       logInstagramDatabaseError('Falha ao processar nova mídia do Instagram.', err);
       await message.reply('Não foi possível enviar esta mídia para aprovação.').catch((replyErr) => {
-        logInstagramError('Falha ao responder erro de upload do Instagram.', replyErr);
+        logInstagramError('Falha ao avisar sobre erro de upload.', replyErr);
+      });
+    } finally {
+      // A mensagem do usuário não permanece no canal de envio, inclusive em caso de erro.
+      await message.delete().catch((err) => {
+        logInstagramError('Não foi possível limpar a mensagem de envio.', err);
       });
     }
   });
 }
 
-module.exports = { attachInstagramUploadListener, getValidAttachment, isManager };
+module.exports = { attachInstagramUploadListener, getValidAttachment };

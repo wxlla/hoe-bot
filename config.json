@@ -14,13 +14,6 @@
     "uploadChannelId": "COLOQUE_AQUI_CHANNEL_ENVIO_FOTOS",
     "approvalChannelId": "COLOQUE_AQUI_CHANNEL_APROVACAO_STAFF",
     "feedChannelId": "COLOQUE_AQUI_CHANNEL_FEED",
-    "managerRoleId": "1540876666929287318",
-    "emojis": {
-      "instagram": "1576343024516997190",
-      "like": "1576342684665123006",
-      "comment": "1576342563542278284",
-      "options": "1576344700661665822",
-      "trash": "1576344722576904373"
-    }
+    "managerRoleId": "1540876666929287318"
   }
 }

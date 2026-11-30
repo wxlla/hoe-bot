@@ -1,5 +1,13 @@
-## Instagram — Partes 1 e 2
+# hoe-bot
 
-A base SQLite foi criada com contas, posts pendentes/publicados, curtidas e comentários. Foram adicionados também o construtor Components V2 do feed/aprovação e o listener do canal de envio.
+Discord bot in JavaScript using discord.js v14 and SQLite.
 
-Antes de iniciar, substitua os três IDs `COLOQUE_AQUI_CHANNEL_*` em `src/instagram-ui.js` e em `config.json` pelos canais reais do servidor.
+## Instagram
+
+Configure `instagram.uploadChannelId`, `instagram.approvalChannelId`, `instagram.feedChannelId`, and `instagram.managerRoleId` in `config.json` (or use the matching `INSTAGRAM_*` environment variables). The bot creates the SQLite database at `data/instagram.sqlite` and creates/reuses an Instagram Feed webhook in the feed channel. The webhook token is stored in this local database; keep the `data/` directory private and backed up.
+
+The bot needs View Channel, Send Messages, Manage Messages, Manage Webhooks, and Embed Links permissions as applicable in the upload, approval, and feed channels. Enable the Message Content intent in the Discord Developer Portal.
+
+A valid image or video attachment posted in the upload channel is submitted for staff approval. Approved posts are published using Components V2 and the submitter's display name/avatar. Likes, comments, and post records are persisted in SQLite.
+
+Start with `npm start` after configuring `.env` and `config.json`.

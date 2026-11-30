@@ -8,6 +8,8 @@ const { executeLockAction } = require('./lock');
 const { attachUnbanAllListener } = require('./unban-all');
 const { buildRulesCard, RULES_MANAGER_ROLE_ID, logRulesError } = require('./rules-ui');
 const { attachRoleManagerSystem } = require('./role-manager-system');
+const { attachInstagramUploadListener } = require('./instagram-upload');
+const { handleInstagramInteraction } = require('./instagram-interactions');
 
 const token = process.env.DISCORD_TOKEN;
 if (!token || token === 'your_bot_token') {
@@ -51,8 +53,10 @@ attachVoiceTrafficListener(client, (event) => {
 
 attachUnbanAllListener(client, config);
 attachRoleManagerSystem(client, config);
+attachInstagramUploadListener(client);
 
 client.on(Events.InteractionCreate, async (interaction) => {
+  if (await handleInstagramInteraction(client, interaction)) return;
   if (!interaction.isChatInputCommand()) return;
 
   try {
@@ -142,12 +146,7 @@ client.on(Events.MessageCreate, async (message) => {
 
     if (/^h!lock(?:\s|$)/i.test(message.content) || /^h!unlock(?:\s|$)/i.test(message.content)) {
       const locked = /^h!lock(?:\s|$)/i.test(message.content);
-      const result = await executeLockAction({
-        channel: message.channel,
-        member: message.member,
-        config,
-        locked,
-      });
+      const result = await executeLockAction({ channel: message.channel, member: message.member, config, locked });
       if (!result.ok) await message.reply(result.message);
     }
   } catch (err) {

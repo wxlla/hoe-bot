@@ -1,3 +1,6 @@
+'use strict';
+
+const config = require('../config.json');
 const {
   ActionRowBuilder,
   ButtonBuilder,
@@ -5,16 +8,16 @@ const {
   ContainerBuilder,
   MediaGalleryBuilder,
   MediaGalleryItemBuilder,
+  MessageFlags,
   SeparatorBuilder,
   TextDisplayBuilder,
-  MessageFlags,
 } = require('discord.js');
 
-const INSTAGRAM_UPLOAD_CHANNEL_ID = 'COLOQUE_AQUI_CHANNEL_ENVIO_FOTOS';
-const INSTAGRAM_APPROVAL_CHANNEL_ID = 'COLOQUE_AQUI_CHANNEL_APROVACAO_STAFF';
-const INSTAGRAM_FEED_CHANNEL_ID = 'COLOQUE_AQUI_CHANNEL_FEED';
-const INSTAGRAM_MANAGER_ROLE_ID = '1540876666929287318';
-
+// Configure these IDs in config.json or override them with environment variables.
+const INSTAGRAM_UPLOAD_CHANNEL_ID = process.env.INSTAGRAM_UPLOAD_CHANNEL_ID || config.instagram?.uploadChannelId || '';
+const INSTAGRAM_APPROVAL_CHANNEL_ID = process.env.INSTAGRAM_APPROVAL_CHANNEL_ID || config.instagram?.approvalChannelId || '';
+const INSTAGRAM_FEED_CHANNEL_ID = process.env.INSTAGRAM_FEED_CHANNEL_ID || config.instagram?.feedChannelId || '';
+const INSTAGRAM_MANAGER_ROLE_ID = process.env.INSTAGRAM_MANAGER_ROLE_ID || config.instagram?.managerRoleId || '';
 const INSTAGRAM_EMOJIS = {
   instagram: '1576343024516997190',
   like: '1576342684665123006',
@@ -28,36 +31,33 @@ function logInstagramError(context, err) {
     message: err?.message,
     code: err?.code,
     rawError: err?.rawError,
-    stack: err?.stack,
   });
 }
 
-function resolveInstagramEmoji(guild, value, fallback = '•') {
-  try {
-    const input = String(value ?? '').trim();
-    const match = input.match(/^<(a)?:([\w~]+):(\d{17,20})>$/);
-    const id = match?.[3] ?? input.match(/^\d{17,20}$/)?.[0];
+function emojiParts(guild, value, fallback) {
+  const input = String(value ?? '').trim();
+  const match = input.match(/^<(a?):([\w~]+):(\d{17,20})>$/);
+  const id = match?.[3] || input.match(/^\d{17,20}$/)?.[0];
+  if (!id) return { text: input || fallback, button: { name: input || fallback } };
 
-    if (!id) return input || fallback;
+  const cached = guild?.emojis?.cache?.get(id);
+  if (!cached) return { text: fallback, button: { name: fallback } };
 
-    const emoji = guild?.emojis?.cache?.get(id);
-    if (emoji) {
-      return `<${emoji.animated ? 'a' : ''}:${emoji.name}:${emoji.id}>`;
-    }
-
-    return `<${match?.[1] ? 'a' : ''}:${match?.[2] ?? 'icon'}:${id}>`;
-  } catch (err) {
-    logInstagramError('Falha ao resolver emoji; usando fallback.', err);
-    return fallback;
-  }
+  const text = `<${cached.animated ? 'a' : ''}:${cached.name}:${cached.id}>`;
+  return { text, button: { id: cached.id, name: cached.name, animated: cached.animated } };
 }
 
-function buildApprovalCard(post, account, mediaUrl, caption) {
-  const container = new ContainerBuilder()
+function safeText(value, maxLength = 1800) {
+  return String(value ?? '').slice(0, maxLength);
+}
+
+function buildApprovalCard(postId, account, mediaUrl, caption) {
+  return new ContainerBuilder()
+    .setAccentColor(0x2b2d31)
     .addTextDisplayComponents(
       new TextDisplayBuilder().setContent('# Aprovação — Instagram'),
       new TextDisplayBuilder().setContent(`**Conta:** @${account.handle}\n**Usuário:** <@${account.user_id}>`),
-      new TextDisplayBuilder().setContent(caption ? `**Legenda:** ${caption}` : '**Legenda:** Sem legenda'),
+      new TextDisplayBuilder().setContent(caption ? `**Legenda:** ${safeText(caption)}` : '**Legenda:** Sem legenda'),
     )
     .addSeparatorComponents(new SeparatorBuilder())
     .addMediaGalleryComponents(
@@ -65,69 +65,81 @@ function buildApprovalCard(post, account, mediaUrl, caption) {
     )
     .addActionRowComponents(
       new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId(`insta:approve:${post}`)
-          .setLabel('Aprovar')
-          .setStyle(ButtonStyle.Success),
-        new ButtonBuilder()
-          .setCustomId(`insta:reject:${post}`)
-          .setLabel('Recusar')
-          .setStyle(ButtonStyle.Danger),
+        new ButtonBuilder().setCustomId(`insta:approve:${postId}`).setLabel('Aprovar').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId(`insta:reject:${postId}`).setLabel('Recusar').setStyle(ButtonStyle.Danger),
       ),
     );
-
-  return container;
 }
 
 function buildInstagramPostCard({ guild, account, mediaUrl, caption, likes = 0, comments = 0, postId }) {
-  const instagram = resolveInstagramEmoji(guild, INSTAGRAM_EMOJIS.instagram, '📷');
-  const like = resolveInstagramEmoji(guild, INSTAGRAM_EMOJIS.like, '❤️');
-  const comment = resolveInstagramEmoji(guild, INSTAGRAM_EMOJIS.comment, '💬');
-  const options = resolveInstagramEmoji(guild, INSTAGRAM_EMOJIS.options, '•••');
-  const trash = resolveInstagramEmoji(guild, INSTAGRAM_EMOJIS.trash, '🗑️');
+  const emoji = Object.fromEntries(
+    Object.entries(INSTAGRAM_EMOJIS).map(([key, value]) => [key, emojiParts(guild, value, {
+      instagram: '📷', like: '❤️', comment: '💬', options: '•••', trash: '🗑️',
+    }[key])]),
+  );
 
   const container = new ContainerBuilder()
+    .setAccentColor(0x2b2d31)
     .addTextDisplayComponents(new TextDisplayBuilder().setContent('# Instagram'))
     .addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(`│ ${instagram} **@${account.handle}**`),
+      new TextDisplayBuilder().setContent(`│ ${emoji.instagram.text} **@${account.handle || account.display_name}**`),
     )
-    .addSeparatorComponents(new SeparatorBuilder())
     .addMediaGalleryComponents(
       new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(mediaUrl)),
     );
 
   if (caption) {
     container.addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(`**@${account.handle}** ${caption}`),
+      new TextDisplayBuilder().setContent(`**@${account.handle || account.display_name}** ${safeText(caption)}`),
     );
   }
 
-  container
+  return container
     .addSeparatorComponents(new SeparatorBuilder())
     .addActionRowComponents(
       new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId(`insta:like:${postId}`)
-          .setStyle(ButtonStyle.Secondary)
-          .setEmoji({ id: null, name: like.includes(':') ? like : like })
-          .setLabel(`${likes}`),
-        new ButtonBuilder()
-          .setCustomId(`insta:comment:${postId}`)
-          .setStyle(ButtonStyle.Secondary)
-          .setEmoji({ id: null, name: comment.includes(':') ? comment : comment })
-          .setLabel(`${comments}`),
-        new ButtonBuilder()
-          .setCustomId(`insta:options:${postId}`)
-          .setStyle(ButtonStyle.Secondary)
-          .setEmoji({ id: null, name: options.includes(':') ? options : options }),
-        new ButtonBuilder()
-          .setCustomId(`insta:trash:${postId}`)
-          .setStyle(ButtonStyle.Danger)
-          .setEmoji({ id: null, name: trash.includes(':') ? trash : trash }),
+        new ButtonBuilder().setCustomId(`insta:like:${postId}`).setStyle(ButtonStyle.Secondary)
+          .setEmoji(emoji.like.button).setLabel(String(likes)),
+        new ButtonBuilder().setCustomId(`insta:comment:${postId}`).setStyle(ButtonStyle.Secondary)
+          .setEmoji(emoji.comment.button).setLabel(String(comments)),
+        new ButtonBuilder().setCustomId(`insta:options:${postId}`).setStyle(ButtonStyle.Secondary)
+          .setEmoji(emoji.options.button),
+        new ButtonBuilder().setCustomId(`insta:trash:${postId}`).setStyle(ButtonStyle.Danger)
+          .setEmoji(emoji.trash.button),
       ),
     );
+}
 
-  return container;
+function buildPostInfoCard({ guild, post, account, likes, comments }) {
+  const likeEmoji = emojiParts(guild, INSTAGRAM_EMOJIS.like, '❤️').text;
+  const commentEmoji = emojiParts(guild, INSTAGRAM_EMOJIS.comment, '💬').text;
+  const trashEmoji = emojiParts(guild, INSTAGRAM_EMOJIS.trash, '🗑️').button;
+
+  return new ContainerBuilder()
+    .setAccentColor(0x2b2d31)
+    .addTextDisplayComponents(
+      new TextDisplayBuilder().setContent('# Informações do Post — hoe-bot'),
+      new TextDisplayBuilder().setContent(
+        `**Usuário:** <@${post.user_id}> (@${account.handle})\n${likeEmoji} **Curtidas:** ${likes}\n${commentEmoji} **Comentários:** ${comments}`,
+      ),
+    )
+    .addSeparatorComponents(new SeparatorBuilder())
+    .addActionRowComponents(
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`insta:likes:${post.id}`).setLabel(`Ver Curtidas (${likes})`).setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId(`insta:comments:${post.id}`).setLabel(`Ver Comentários (${comments})`).setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId(`insta:trash:${post.id}`).setEmoji(trashEmoji).setLabel('Excluir').setStyle(ButtonStyle.Danger),
+      ),
+    );
+}
+
+function buildListCard(title, lines) {
+  const body = lines.length ? lines.join('\n').slice(0, 3700) : 'Ainda não há registros.';
+  return new ContainerBuilder()
+    .setAccentColor(0x2b2d31)
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`# ${title}`))
+    .addSeparatorComponents(new SeparatorBuilder())
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(body));
 }
 
 module.exports = {
@@ -136,9 +148,11 @@ module.exports = {
   INSTAGRAM_FEED_CHANNEL_ID,
   INSTAGRAM_MANAGER_ROLE_ID,
   INSTAGRAM_UPLOAD_CHANNEL_ID,
+  MessageFlags,
   buildApprovalCard,
   buildInstagramPostCard,
+  buildListCard,
+  buildPostInfoCard,
+  emojiParts,
   logInstagramError,
-  resolveInstagramEmoji,
-  MessageFlags,
 };
