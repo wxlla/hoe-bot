@@ -10,7 +10,6 @@ const { buildRulesCard, RULES_MANAGER_ROLE_ID, logRulesError } = require('./rule
 const { attachRoleManagerSystem } = require('./role-manager-system');
 const { attachInstagramUploadListener } = require('./instagram-upload');
 const { handleInstagramInteraction } = require('./instagram-interactions');
-const { buildCallManagementPanel } = require('./call-management-ui');
 
 const token = process.env.DISCORD_TOKEN;
 if (!token || token === 'your_bot_token') {
@@ -120,20 +119,6 @@ client.on(Events.MessageCreate, async (message) => {
   if (message.author.bot || !message.guild) return;
 
   try {
-    if (/^h!call\s*$/i.test(message.content)) {
-      const managerRoleId = config.callManagement?.managerRoleId || '1540876666929287318';
-      if (!message.member?.roles?.cache?.has(managerRoleId)) {
-        await message.reply('Apenas membros com o cargo **Manager** podem usar `h!call`.');
-        return;
-      }
-      await message.channel.send({
-        components: [buildCallManagementPanel(client, message.guild)],
-        flags: MessageFlags.IsComponentsV2,
-        allowedMentions: { parse: [] },
-      });
-      return;
-    }
-
     if (/^h!rules\s*$/i.test(message.content)) {
       const managerRoleId = config?.rulesManagerRoleId || RULES_MANAGER_ROLE_ID;
       if (!message.member?.roles?.cache?.has(managerRoleId)) {
