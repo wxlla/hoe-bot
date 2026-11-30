@@ -15,5 +15,9 @@
     "approvalChannelId": "COLOQUE_AQUI_CHANNEL_APROVACAO_STAFF",
     "feedChannelId": "COLOQUE_AQUI_CHANNEL_FEED",
     "managerRoleId": "1540876666929287318"
+  },
+  "callManagement": {
+    "managerRoleId": "1540876666929287318",
+    "panelChannelId": ""
   }
 }
