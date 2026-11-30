@@ -33,6 +33,8 @@ db.exec(`
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id TEXT NOT NULL REFERENCES instagram_accounts(user_id),
     media_url TEXT NOT NULL,
+    media_path TEXT,
+    media_filename TEXT,
     caption TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL CHECK (status IN ('pending', 'published', 'rejected', 'deleted')),
     approval_channel_id TEXT,
@@ -66,10 +68,10 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS instagram_comments_post ON instagram_comments(post_id, created_at);
 `);
 
-// Migra bancos criados pela versão anterior sem perder contas, posts ou interações.
+// Idempotent schema migrations for databases created by earlier Instagram versions.
 const postColumns = new Set(db.pragma('table_info(instagram_posts)').map((column) => column.name));
-if (!postColumns.has('webhook_token')) {
-  db.exec('ALTER TABLE instagram_posts ADD COLUMN webhook_token TEXT');
+for (const [column, type] of [['webhook_token', 'TEXT'], ['media_path', 'TEXT'], ['media_filename', 'TEXT']]) {
+  if (!postColumns.has(column)) db.exec(`ALTER TABLE instagram_posts ADD COLUMN ${column} ${type}`);
 }
 
 const statements = {
@@ -77,16 +79,15 @@ const statements = {
     INSERT INTO instagram_accounts (user_id, handle, display_name, avatar_url)
     VALUES (@userId, @handle, @displayName, @avatarUrl)
     ON CONFLICT(user_id) DO UPDATE SET
-      handle = excluded.handle,
-      display_name = excluded.display_name,
-      avatar_url = excluded.avatar_url,
-      updated_at = datetime('now')
+      handle = excluded.handle, display_name = excluded.display_name,
+      avatar_url = excluded.avatar_url, updated_at = datetime('now')
   `),
   getAccount: db.prepare('SELECT * FROM instagram_accounts WHERE user_id = ?'),
   createPost: db.prepare(`
     INSERT INTO instagram_posts (user_id, media_url, caption, status, approval_channel_id)
     VALUES (@userId, @mediaUrl, @caption, 'pending', @approvalChannelId)
   `),
+  setMedia: db.prepare('UPDATE instagram_posts SET media_path = @mediaPath, media_filename = @mediaFilename WHERE id = @postId'),
   setApprovalMessage: db.prepare(`
     UPDATE instagram_posts SET approval_message_id = @messageId, approval_channel_id = @channelId
     WHERE id = @postId AND status = 'pending'
@@ -94,8 +95,7 @@ const statements = {
   getPost: db.prepare('SELECT * FROM instagram_posts WHERE id = ?'),
   getPostWithAccount: db.prepare(`
     SELECT p.*, a.handle, a.display_name, a.avatar_url
-    FROM instagram_posts p JOIN instagram_accounts a ON a.user_id = p.user_id
-    WHERE p.id = ?
+    FROM instagram_posts p JOIN instagram_accounts a ON a.user_id = p.user_id WHERE p.id = ?
   `),
   setPublished: db.prepare(`
     UPDATE instagram_posts SET status = 'published', feed_channel_id = @feedChannelId,
@@ -131,36 +131,22 @@ function upsertInstagramAccount(account) {
   statements.upsertAccount.run(account);
   return statements.getAccount.get(account.userId);
 }
-
 function createInstagramPendingPost(post) {
   return Number(db.transaction(() => statements.createPost.run(post).lastInsertRowid)());
 }
-
+function updateInstagramPostMedia(postId, mediaPath, mediaFilename) {
+  return statements.setMedia.run({ postId, mediaPath, mediaFilename }).changes > 0;
+}
 function updateApprovalMessage(postId, channelId, messageId) {
   return statements.setApprovalMessage.run({ postId, channelId, messageId }).changes > 0;
 }
-
-function getInstagramPost(postId) {
-  return statements.getPost.get(postId) ?? null;
-}
-
-function getInstagramPostWithAccount(postId) {
-  return statements.getPostWithAccount.get(postId) ?? null;
-}
-
-function publishInstagramPost(post) {
-  return statements.setPublished.run(post).changes > 0;
-}
-
-// Rejeitar e excluir removem os dados pendentes e suas interações em cascata.
+function getInstagramPost(postId) { return statements.getPost.get(postId) ?? null; }
+function getInstagramPostWithAccount(postId) { return statements.getPostWithAccount.get(postId) ?? null; }
+function publishInstagramPost(post) { return statements.setPublished.run(post).changes > 0; }
 function rejectInstagramPost(postId) {
   return db.prepare("DELETE FROM instagram_posts WHERE id = ? AND status = 'pending'").run(postId).changes > 0;
 }
-
-function deleteInstagramPost(postId) {
-  return statements.deletePost.run(postId).changes > 0;
-}
-
+function deleteInstagramPost(postId) { return statements.deletePost.run(postId).changes > 0; }
 function toggleInstagramLike(postId, userId) {
   return db.transaction(() => {
     const liked = Boolean(statements.hasLike.get(postId, userId));
@@ -169,51 +155,22 @@ function toggleInstagramLike(postId, userId) {
     return { liked: !liked, total: statements.likeCount.get(postId).count };
   })();
 }
-
 function addInstagramComment(postId, userId, body) {
   return Number(statements.addComment.run(postId, userId, body).lastInsertRowid);
 }
-
 function getInstagramCounts(postId) {
-  return {
-    likes: statements.likeCount.get(postId)?.count ?? 0,
-    comments: statements.commentCount.get(postId)?.count ?? 0,
-  };
+  return { likes: statements.likeCount.get(postId)?.count ?? 0, comments: statements.commentCount.get(postId)?.count ?? 0 };
 }
-
-function getInstagramLikes(postId) {
-  return statements.listLikes.all(postId);
-}
-
-function getInstagramComments(postId) {
-  return statements.listComments.all(postId);
-}
-
-function getInstagramSetting(key) {
-  return statements.getSetting.get(key)?.value ?? null;
-}
-
-function setInstagramSetting(key, value) {
-  statements.setSetting.run(key, value);
-}
+function getInstagramLikes(postId) { return statements.listLikes.all(postId); }
+function getInstagramComments(postId) { return statements.listComments.all(postId); }
+function getInstagramSetting(key) { return statements.getSetting.get(key)?.value ?? null; }
+function setInstagramSetting(key, value) { statements.setSetting.run(key, value); }
 
 module.exports = {
-  addInstagramComment,
-  createInstagramPendingPost,
-  db,
-  deleteInstagramPost,
+  addInstagramComment, createInstagramPendingPost, db, deleteInstagramPost,
   getInstagramAccount: (userId) => statements.getAccount.get(userId) ?? null,
-  getInstagramComments,
-  getInstagramCounts,
-  getInstagramLikes,
-  getInstagramPost,
-  getInstagramPostWithAccount,
-  getInstagramSetting,
-  logInstagramDatabaseError,
-  publishInstagramPost,
-  rejectInstagramPost,
-  setInstagramSetting,
-  toggleInstagramLike,
-  updateApprovalMessage,
-  upsertInstagramAccount,
+  getInstagramComments, getInstagramCounts, getInstagramLikes, getInstagramPost,
+  getInstagramPostWithAccount, getInstagramSetting, logInstagramDatabaseError,
+  publishInstagramPost, rejectInstagramPost, setInstagramSetting, toggleInstagramLike,
+  updateApprovalMessage, updateInstagramPostMedia, upsertInstagramAccount,
 };
