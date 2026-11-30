@@ -10,5 +10,9 @@
     "lockEmoji": "1576759367108399235",
     "checkEmoji": "COLOQUE_AQUI_EMOJI_CHECK"
   },
-  "rulesManagerRoleId": "1540876666929287318"
+  "rulesManagerRoleId": "1540876666929287318",
+  "roleManager": {
+    "managerRoleId": "1540876666929287318",
+    "pageSize": 4
+  }
 }

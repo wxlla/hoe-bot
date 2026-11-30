@@ -1,3 +1,3 @@
-## `h!rules` — Parte 2
+## `h!gerenciar` — Parte 1
 
-O comando `h!rules` agora envia o cartão Components V2 somente para membros com o cargo Manager (`1540876666929287318`). Tentativas de outros membros recebem uma resposta explícita de acesso negado. Falhas ao enviar o cartão ou a resposta são registradas com `message`, `code` e `rawError`.
+Adicionada a base visual do painel Components V2 em `src/role-manager-ui.js`, a configuração do cargo Manager (`1540876666929287318`), emojis personalizados, hierarquia da lista, quatro cargos por página e botões para ações e paginação. A autorização e o processamento do comando/botões ficam para as Partes 2 e 3.
