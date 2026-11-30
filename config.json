@@ -4,5 +4,10 @@
   "emojis": {
     "bot": "🤖"
   },
-  "lockStaffRoleId": ""
+  "lockStaffRoleId": "",
+  "unbanAll": {
+    "managerRoleId": "1540876666929287318",
+    "lockEmoji": "1576759367108399235",
+    "checkEmoji": "COLOQUE_AQUI_EMOJI_CHECK"
+  }
 }

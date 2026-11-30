@@ -1,3 +1,5 @@
-### Registro de banimentos
+## `h!unban_all` — Parte 1
 
-Cada banimento bem-sucedido também é registrado no canal `1566526761905164368` com o mesmo cartão Components V2 enviado por DM, incluindo o usuário banido, moderador, motivo e duração. O bot precisa ter permissão para ver e enviar mensagens nesse canal. Se o registro falhar, o banimento continua e o erro é detalhado no console.
+Adicionada a base dos cartões Components V2 e a configuração do cargo Manager e dos emojis. O cargo Manager está configurado como `1540876666929287318`; o emoji de cadeado como `1576759367108399235`. Substitua `COLOQUE_AQUI_EMOJI_CHECK` pelo ID ou formato do seu emoji de confirmação, se quiser usar um emoji personalizado; se ficar vazio/não configurado, será usado ✅.
+
+A integração do comando, validação do cargo, busca dos banidos e botões será adicionada na Parte 2.
