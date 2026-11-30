@@ -9,6 +9,7 @@ const {
   TextInputBuilder,
   TextInputStyle,
   WebhookClient,
+  PermissionFlagsBits,
 } = require('discord.js');
 const {
   INSTAGRAM_APPROVAL_CHANNEL_ID,
@@ -43,15 +44,20 @@ const ACTION_ERROR = 'Ocorreu um erro ao processar esta ação do Insta.';
 const WEBHOOK_NAME = 'Instagram Feed';
 
 function getPostId(customId) {
-  const id = Number(customId.split(':').at(-1));
+  const match = String(customId).match(/^insta:(?:approve|reject|like|comment|options|likes|comments|trash):(\d+)$/);
+  if (!match) return null;
+  const id = Number(match[1]);
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
-function isStaff(member) {
-  return Boolean(
-    (INSTAGRAM_MANAGER_ROLE_ID && member?.roles?.cache?.has(INSTAGRAM_MANAGER_ROLE_ID)) ||
-    member?.permissions?.has('ManageGuild'),
-  );
+// Interaction.member pode ser GuildMember (roles.cache) ou o objeto bruto da API (roles: string[]).
+function isStaff(member, interaction) {
+  const roles = member?.roles;
+  const hasManagerRole = roles?.cache?.has?.(INSTAGRAM_MANAGER_ROLE_ID) ||
+    (Array.isArray(roles) && roles.includes(INSTAGRAM_MANAGER_ROLE_ID));
+  const hasManageGuild = interaction?.memberPermissions?.has?.(PermissionFlagsBits.ManageGuild) ||
+    member?.permissions?.has?.(PermissionFlagsBits.ManageGuild);
+  return Boolean(hasManagerRole || hasManageGuild);
 }
 
 function toAccount(post) {
@@ -124,7 +130,9 @@ async function cleanupApprovalMessage(client, post) {
 
 async function publishApprovedPost(client, interaction, post) {
   const channel = await client.channels.fetch(INSTAGRAM_FEED_CHANNEL_ID);
-  if (!channel || channel.type !== ChannelType.GuildText) throw new Error('Canal do feed inválido ou não encontrado.');
+  if (!channel || ![ChannelType.GuildText, ChannelType.GuildAnnouncement].includes(channel.type)) {
+    throw new Error('Canal do feed inválido ou não encontrado.');
+  }
   const webhook = await getOrCreateFeedWebhook(client, channel);
   const account = getInstagramAccount(post.user_id);
   if (!account) throw new Error('Conta do autor não encontrada no SQLite.');
@@ -174,8 +182,10 @@ function sendComponentsV2(interaction, components) {
 }
 
 async function handleButton(client, interaction) {
-  const [namespace, action] = interaction.customId.split(':');
-  if (namespace !== 'insta') return false;
+  // Use um padrão estrito: impede IDs malformados ou colisões com outros componentes.
+  const match = String(interaction.customId).match(/^insta:(approve|reject|like|comment|options|likes|comments|trash):(\d+)$/);
+  if (!match) return false;
+  const [, action] = match;
   const postId = getPostId(interaction.customId);
   if (!postId) {
     await interaction.reply({ content: ACTION_ERROR, ephemeral: true });
@@ -189,7 +199,7 @@ async function handleButton(client, interaction) {
   }
 
   if (action === 'approve' || action === 'reject') {
-    if (!isStaff(interaction.member)) {
+    if (!isStaff(interaction.member, interaction)) {
       await interaction.reply({ content: 'Apenas a staff pode analisar publicações.', ephemeral: true });
       return true;
     }
@@ -197,10 +207,20 @@ async function handleButton(client, interaction) {
       await interaction.reply({ content: 'Esta pendência já foi processada.', ephemeral: true });
       return true;
     }
+
+    // Confirma a interação imediatamente antes de acessar SQLite, canais ou Webhooks.
     await interaction.deferUpdate();
-    if (action === 'approve') await publishApprovedPost(client, interaction, post);
-    else rejectInstagramPost(post.id);
+    if (action === 'approve') {
+      await publishApprovedPost(client, interaction, post);
+    } else {
+      const removed = rejectInstagramPost(post.id);
+      if (!removed) throw new Error(`Pendência ${post.id} já processada ou removida.`);
+    }
     await cleanupApprovalMessage(client, post);
+    await interaction.followUp({
+      content: action === 'approve' ? 'Publicação aprovada e enviada ao feed.' : 'Publicação recusada e removida da fila.',
+      ephemeral: true,
+    });
     return true;
   }
 
@@ -221,15 +241,9 @@ async function handleButton(client, interaction) {
 
   if (action === 'comment') {
     if (post.status !== 'published') throw new Error('O post não está publicado.');
-    const modal = new ModalBuilder()
-      .setCustomId(`insta:comment-submit:${post.id}`)
-      .setTitle('Comentar no post');
-    const input = new TextInputBuilder()
-      .setCustomId('comment')
-      .setLabel('Seu comentário')
-      .setStyle(TextInputStyle.Paragraph)
-      .setMaxLength(1000)
-      .setRequired(true);
+    const modal = new ModalBuilder().setCustomId(`insta:comment-submit:${post.id}`).setTitle('Comentar no post');
+    const input = new TextInputBuilder().setCustomId('comment').setLabel('Seu comentário')
+      .setStyle(TextInputStyle.Paragraph).setMaxLength(1000).setRequired(true);
     modal.addComponents(new ActionRowBuilder().addComponents(input));
     await interaction.showModal(modal);
     return true;
@@ -239,13 +253,7 @@ async function handleButton(client, interaction) {
     if (post.status !== 'published') throw new Error('O post não está publicado.');
     const account = getInstagramAccount(post.user_id);
     const counts = getInstagramCounts(post.id);
-    await sendComponentsV2(interaction, [buildPostInfoCard({
-      guild: interaction.guild,
-      post,
-      account,
-      likes: counts.likes,
-      comments: counts.comments,
-    })]);
+    await sendComponentsV2(interaction, [buildPostInfoCard({ guild: interaction.guild, post, account, likes: counts.likes, comments: counts.comments })]);
     return true;
   }
 
@@ -266,7 +274,7 @@ async function handleButton(client, interaction) {
   }
 
   if (action === 'trash') {
-    const allowed = post.user_id === interaction.user.id || isStaff(interaction.member);
+    const allowed = post.user_id === interaction.user.id || isStaff(interaction.member, interaction);
     if (!allowed) {
       await interaction.reply({ content: 'Somente o autor do post ou a staff pode excluí-lo.', ephemeral: true });
       return true;
