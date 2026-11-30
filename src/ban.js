@@ -1,12 +1,12 @@
 const {
-  ActionRowBuilder,
-  AuditLogEvent,
   ContainerBuilder,
   MessageFlags,
   PermissionFlagsBits,
   SeparatorBuilder,
   TextDisplayBuilder,
 } = require('discord.js');
+
+const BAN_LOG_CHANNEL_ID = '1566526761905164368';
 
 const BAN_EMOJIS = {
   moderator: '<:banido_por:1576643632344076338>',
@@ -42,7 +42,13 @@ async function resolvePrefixTarget(guild, client, input) {
   if (id) {
     try {
       return await client.users.fetch(id);
-    } catch {
+    } catch (error) {
+      console.error('[ban] Falha ao buscar usuário pelo ID:', {
+        message: error?.message,
+        code: error?.code,
+        rawError: error?.rawError,
+        stack: error?.stack,
+      });
       return null;
     }
   }
@@ -60,7 +66,12 @@ async function resolvePrefixTarget(guild, client, input) {
     );
     if (exact) return exact.user;
   } catch (error) {
-    console.error('[ban] Falha ao pesquisar membro pelo nome:', error);
+    console.error('[ban] Falha ao pesquisar membro pelo nome:', {
+      message: error?.message,
+      code: error?.code,
+      rawError: error?.rawError,
+      stack: error?.stack,
+    });
   }
 
   // Nome/tag de usuário de quem não está no servidor não pode ser consultado pela API;
@@ -90,7 +101,17 @@ async function executeBan({ guild, moderator, targetUser, reason, client }) {
 
   let targetMember = guild.members.cache.get(targetUser.id) ?? null;
   if (!targetMember) {
-    targetMember = await guild.members.fetch(targetUser.id).catch(() => null);
+    targetMember = await guild.members.fetch(targetUser.id).catch((error) => {
+      if (error?.code !== 10007) {
+        console.error('[ban] Falha ao buscar membro para validar hierarquia:', {
+          message: error?.message,
+          code: error?.code,
+          rawError: error?.rawError,
+          stack: error?.stack,
+        });
+      }
+      return null;
+    });
   }
 
   if (targetMember) {
@@ -106,21 +127,44 @@ async function executeBan({ guild, moderator, targetUser, reason, client }) {
 
   const cleanReason = String(reason || 'Não informado').trim().slice(0, 1000) || 'Não informado';
   const moderatorName = moderator.user?.tag ?? moderator.user?.username ?? 'Moderador';
-  const dmMessage = buildBanDm(guild.name, moderatorName, cleanReason);
 
-  // Envia a DM antes do banimento. DM fechada ou bloqueada não impede a ação.
+  // Tenta enviar o aviso privado antes do banimento. Falha de DM não impede a ação.
   try {
     await targetUser.send({
-      components: [dmMessage],
+      components: [buildBanDm(guild.name, moderatorName, cleanReason, targetUser)],
       flags: MessageFlags.IsComponentsV2,
     });
   } catch (error) {
-    console.warn(`[ban] Não foi possível enviar DM para ${targetUser.tag} (${targetUser.id}):`, error.message);
+    console.warn(`[ban] Não foi possível enviar DM para ${targetUser.tag} (${targetUser.id}):`, {
+      message: error?.message,
+      code: error?.code,
+      rawError: error?.rawError,
+    });
   }
 
   await guild.members.ban(targetUser.id, {
     reason: `${moderatorName}: ${cleanReason}`.slice(0, 512),
   });
+
+  // Registra no canal configurado o mesmo cartão Components V2 enviado na DM.
+  try {
+    const logChannel = await client.channels.fetch(BAN_LOG_CHANNEL_ID);
+    if (!logChannel?.isTextBased() || typeof logChannel.send !== 'function') {
+      throw new Error(`O canal de logs ${BAN_LOG_CHANNEL_ID} não existe ou não aceita mensagens.`);
+    }
+
+    await logChannel.send({
+      components: [buildBanDm(guild.name, moderatorName, cleanReason, targetUser)],
+      flags: MessageFlags.IsComponentsV2,
+    });
+  } catch (error) {
+    console.error(`[ban] Banimento aplicado, mas falhou o registro no canal ${BAN_LOG_CHANNEL_ID}:`, {
+      message: error?.message,
+      code: error?.code,
+      rawError: error?.rawError,
+      stack: error?.stack,
+    });
+  }
 
   return {
     ok: true,
@@ -128,11 +172,15 @@ async function executeBan({ guild, moderator, targetUser, reason, client }) {
   };
 }
 
-function buildBanDm(guildName, moderatorName, reason) {
-  const container = new ContainerBuilder()
+function buildBanDm(guildName, moderatorName, reason, targetUser) {
+  const targetLine = targetUser
+    ? `\n**Usuário banido:** ${escapeMarkdown(targetUser.tag ?? targetUser.username)} (${targetUser.id})`
+    : '';
+
+  return new ContainerBuilder()
     .setAccentColor(0x8B5CF6)
     .addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(`# ${escapeMarkdown(guildName)} - Você foi banido do servidor!`),
+      new TextDisplayBuilder().setContent(`# ${escapeMarkdown(guildName)} - Você foi banido do servidor!${targetLine}`),
     )
     .addSeparatorComponents(new SeparatorBuilder())
     .addTextDisplayComponents(
@@ -140,8 +188,6 @@ function buildBanDm(guildName, moderatorName, reason) {
       new TextDisplayBuilder().setContent(`${BAN_EMOJIS.reason} **Motivo:** ${escapeMarkdown(reason)}`),
       new TextDisplayBuilder().setContent(`${BAN_EMOJIS.duration} **Duração:** Permanente`),
     );
-
-  return container;
 }
 
 function escapeMarkdown(value) {
