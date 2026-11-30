@@ -8,8 +8,8 @@ const { executeLockAction } = require('./lock');
 const { attachUnbanAllListener } = require('./unban-all');
 
 const token = process.env.DISCORD_TOKEN;
-if (!token) {
-  throw new Error('DISCORD_TOKEN não foi definido. Copie .env.example para .env e informe o token do bot.');
+if (!token || token === 'your_bot_token') {
+  throw new Error('DISCORD_TOKEN ausente/inválido. Crie .env na raiz e coloque o token real do bot.');
 }
 
 const client = new Client({
@@ -26,7 +26,15 @@ client.once(Events.ClientReady, (readyClient) => {
   console.log(`Bot conectado como ${readyClient.user.tag}.`);
 });
 
-// Monitoramento existente de entradas, saídas e movimentações de voz.
+client.on(Events.Error, (err) => {
+  console.error('[discord] Erro no cliente:', {
+    message: err?.message,
+    code: err?.code,
+    rawError: err?.rawError,
+    stack: err?.stack,
+  });
+});
+
 attachVoiceTrafficListener(client, (event) => {
   console.log('[voice-traffic] Evento identificado:', {
     type: event.type,
@@ -39,7 +47,6 @@ attachVoiceTrafficListener(client, (event) => {
   });
 });
 
-// O listener do unban_all registra seus próprios handlers de mensagem e botões.
 attachUnbanAllListener(client, config);
 
 client.on(Events.InteractionCreate, async (interaction) => {
@@ -55,7 +62,6 @@ client.on(Events.InteractionCreate, async (interaction) => {
       const targetUser = interaction.options.getUser('usuario', true);
       const reason = interaction.options.getString('motivo') || 'Não informado';
       await interaction.deferReply({ ephemeral: true });
-
       const result = await executeBan({
         guild: interaction.guild,
         moderator: interaction.member,
@@ -75,25 +81,19 @@ client.on(Events.InteractionCreate, async (interaction) => {
         config,
         locked: interaction.commandName === 'lock',
       });
-
-      if (result.ok) {
-        // O cartão Components V2 enviado no canal é a confirmação da ação.
-        await interaction.deleteReply();
-      } else {
-        await interaction.editReply(result.message);
-      }
+      if (result.ok) await interaction.deleteReply();
+      else await interaction.editReply(result.message);
     }
   } catch (err) {
-    console.error('[interaction] Erro ao processar comando:', {
+    console.error('[interaction] Erro ao executar comando:', {
       message: err?.message,
       code: err?.code,
       rawError: err?.rawError,
       stack: err?.stack,
     });
-
-    const content = 'Não foi possível concluir a ação. Confira as permissões do bot.';
+    const response = 'Não foi possível concluir a ação. Confira as permissões e tente novamente.';
     if (interaction.deferred || interaction.replied) {
-      await interaction.editReply(content).catch((replyErr) => {
+      await interaction.editReply(response).catch((replyErr) => {
         console.error('[interaction] Falha ao responder erro:', {
           message: replyErr?.message,
           code: replyErr?.code,
@@ -102,7 +102,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
         });
       });
     } else {
-      await interaction.reply({ content, ephemeral: true }).catch((replyErr) => {
+      await interaction.reply({ content: response, ephemeral: true }).catch((replyErr) => {
         console.error('[interaction] Falha ao responder erro:', {
           message: replyErr?.message,
           code: replyErr?.code,
@@ -131,19 +131,17 @@ client.on(Events.MessageCreate, async (message) => {
         config,
         locked,
       });
-
-      // O cartão Components V2 já confirma a ação; responder apenas em caso de erro.
       if (!result.ok) await message.reply(result.message);
     }
   } catch (err) {
-    console.error('[message] Erro ao processar comando de prefixo:', {
+    console.error('[message] Erro ao executar comando de prefixo:', {
       message: err?.message,
       code: err?.code,
       rawError: err?.rawError,
       stack: err?.stack,
     });
-    await message.reply('Não foi possível concluir a ação. Confira as permissões do bot.').catch((replyErr) => {
-      console.error('[message] Falha ao enviar mensagem de erro:', {
+    await message.reply('Não foi possível concluir a ação. Confira as permissões e tente novamente.').catch((replyErr) => {
+      console.error('[message] Falha ao responder erro:', {
         message: replyErr?.message,
         code: replyErr?.code,
         rawError: replyErr?.rawError,
@@ -153,4 +151,12 @@ client.on(Events.MessageCreate, async (message) => {
   }
 });
 
-client.login(token);
+client.login(token).catch((err) => {
+  console.error('[startup] Não foi possível conectar o bot ao Discord:', {
+    message: err?.message,
+    code: err?.code,
+    rawError: err?.rawError,
+    stack: err?.stack,
+  });
+  process.exitCode = 1;
+});
