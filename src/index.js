@@ -1,11 +1,12 @@
 require('dotenv').config();
 
-const { Client, Events, GatewayIntentBits } = require('discord.js');
+const { Client, Events, GatewayIntentBits, MessageFlags } = require('discord.js');
 const config = require('../config.json');
 const { attachVoiceTrafficListener } = require('./voice-traffic');
 const { executeBan, handlePrefixBan } = require('./ban');
 const { executeLockAction } = require('./lock');
 const { attachUnbanAllListener } = require('./unban-all');
+const { buildRulesCard, RULES_MANAGER_ROLE_ID, logRulesError } = require('./rules-ui');
 
 const token = process.env.DISCORD_TOKEN;
 if (!token || token === 'your_bot_token') {
@@ -118,6 +119,20 @@ client.on(Events.MessageCreate, async (message) => {
   if (message.author.bot || !message.guild) return;
 
   try {
+    if (/^h!rules\s*$/i.test(message.content)) {
+      const managerRoleId = config?.rulesManagerRoleId || RULES_MANAGER_ROLE_ID;
+      if (!message.member?.roles?.cache?.has(managerRoleId)) {
+        await message.reply('Apenas membros com o cargo **Manager** podem usar `h!rules`.');
+        return;
+      }
+
+      await message.channel.send({
+        components: [buildRulesCard()],
+        flags: MessageFlags.IsComponentsV2,
+      });
+      return;
+    }
+
     if (/^h!ban(?:\s|$)/i.test(message.content)) {
       await handlePrefixBan(message, client);
       return;
@@ -134,19 +149,9 @@ client.on(Events.MessageCreate, async (message) => {
       if (!result.ok) await message.reply(result.message);
     }
   } catch (err) {
-    console.error('[message] Erro ao executar comando de prefixo:', {
-      message: err?.message,
-      code: err?.code,
-      rawError: err?.rawError,
-      stack: err?.stack,
-    });
+    logRulesError('Erro ao executar comando de prefixo ou enviar cartão.', err);
     await message.reply('Não foi possível concluir a ação. Confira as permissões e tente novamente.').catch((replyErr) => {
-      console.error('[message] Falha ao responder erro:', {
-        message: replyErr?.message,
-        code: replyErr?.code,
-        rawError: replyErr?.rawError,
-        stack: replyErr?.stack,
-      });
+      logRulesError('Falha ao enviar mensagem de erro do comando.', replyErr);
     });
   }
 });
