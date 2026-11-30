@@ -32,7 +32,7 @@ function resolveCustomEmoji(guild, input, fallback) {
   try {
     const value = String(input ?? '').trim();
     const markup = value.match(/^<(a)?:([\w~]+):(\d{17,20})>$/);
-    const id = markup?.[3] ?? (value.match(/^\d{17,20}$/)?.[0]);
+    const id = markup?.[3] ?? value.match(/^\d{17,20}$/)?.[0];
     if (!id) return value || fallback;
 
     const cachedEmoji = guild?.emojis?.cache?.get(id);
@@ -40,7 +40,6 @@ function resolveCustomEmoji(guild, input, fallback) {
       return `<${cachedEmoji.animated ? 'a' : ''}:${cachedEmoji.name}:${cachedEmoji.id}>`;
     }
 
-    // Keep an explicit custom-emoji representation when it's not in cache.
     return `<:${markup?.[2] ?? 'icon'}:${id}>`;
   } catch (err) {
     logLockError('Falha ao resolver emoji; usando fallback.', err);
@@ -48,23 +47,24 @@ function resolveCustomEmoji(guild, input, fallback) {
   }
 }
 
-function buildLockCard({ guild, locked, author, reason }) {
+function buildLockCard({ guild, locked, author }) {
   const title = locked ? 'Canal Trancado' : 'Canal Destrancado';
   const titleEmoji = resolveCustomEmoji(guild, EMOJI_IDS.title, EMOJI_FALLBACKS.title);
   const authorEmoji = resolveCustomEmoji(guild, EMOJI_IDS.author, EMOJI_FALLBACKS.author);
   const reasonEmoji = resolveCustomEmoji(guild, EMOJI_IDS.reason, EMOJI_FALLBACKS.reason);
+  const actor = author || 'Staff';
 
+  // Sem accent color: remove a barra roxa lateral do container.
   return new ContainerBuilder()
-    .setAccentColor(0x9B7BFF)
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(`# ${titleEmoji} ${title}`))
     .addSeparatorComponents(new SeparatorBuilder())
     .addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(`${authorEmoji} **Autor:** ${author}`),
-      new TextDisplayBuilder().setContent(`${reasonEmoji} **Motivo:** ${escapeMarkdown(reason || 'Não informado')}`),
+      new TextDisplayBuilder().setContent(`${authorEmoji} **Autor:** ${actor}`),
+      new TextDisplayBuilder().setContent(`${reasonEmoji} **Motivo:** ${actor}`),
     );
 }
 
-async function executeLockAction({ channel, member, config, locked, reason = 'Não informado' }) {
+async function executeLockAction({ channel, member, config, locked }) {
   if (!channel?.guild || !channel.permissionOverwrites || !channel.guild.roles?.everyone) {
     return { ok: false, message: 'Este comando só pode ser usado em um canal de texto do servidor.' };
   }
@@ -94,15 +94,12 @@ async function executeLockAction({ channel, member, config, locked, reason = 'N�
     });
 
     const displayName = member?.displayName ?? member?.user?.tag ?? member?.user?.username ?? 'Staff';
-    const card = buildLockCard({
-      guild: channel.guild,
-      locked,
-      author: `<@${member.id}> (${escapeMarkdown(displayName)})`,
-      reason: String(reason || 'Não informado').slice(0, 1000),
-    });
+    const actor = `<@${member.id}> (${escapeMarkdown(displayName)})`;
+    const card = buildLockCard({ guild: channel.guild, locked, author: actor });
 
     await channel.send({ components: [card], flags: MessageFlags.IsComponentsV2 });
-    return { ok: true, message: locked ? 'Canal trancado.' : 'Canal destrancado.' };
+    // O cartão já confirma a ação; callers não devem enviar uma confirmação duplicada.
+    return { ok: true, message: '' };
   } catch (err) {
     logLockError(`Falha ao ${locked ? 'trancar' : 'destrancar'} canal ${channel.id}.`, err);
     return { ok: false, message: 'Não consegui alterar as permissões deste canal. Verifique as permissões do bot.' };
