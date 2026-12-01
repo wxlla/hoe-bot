@@ -2,12 +2,12 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { DatabaseSync } = require('node:sqlite');
+const Database = require('better-sqlite3');
 
 const dataDir = path.join(__dirname, '..', 'data');
 fs.mkdirSync(dataDir, { recursive: true });
 
-const db = new DatabaseSync(path.join(dataDir, 'call-management.sqlite'));
+const db = new Database(path.join(dataDir, 'call-management.sqlite'));
 db.exec(`
   CREATE TABLE IF NOT EXISTS active_calls (
     channel_id TEXT PRIMARY KEY,

@@ -82,7 +82,7 @@ function buildCallPanel(guild, client) {
     .setAccentColor(0x8b5cf6)
     .addSectionComponents(header);
 
-  for (const [index, group] of GROUPS.entries()) {
+  for (const group of GROUPS) {
     container
       .addSeparatorComponents(
         new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small),
@@ -106,10 +106,20 @@ function buildCallPanel(guild, client) {
 }
 
 async function sendCallPanel(message) {
-  await message.channel.send({
-    flags: MessageFlags.IsComponentsV2,
-    components: [buildCallPanel(message.guild, message.client)],
-  });
+  try {
+    await message.channel.send({
+      flags: MessageFlags.IsComponentsV2,
+      components: [buildCallPanel(message.guild, message.client)],
+    });
+  } catch (error) {
+    console.error('[h!call] Erro ao montar/enviar painel Components V2:', {
+      message: error?.message,
+      code: error?.code,
+      rawError: error?.rawError,
+      stack: error?.stack,
+    });
+    throw error;
+  }
 }
 
 function canUseCallPanel(member, guild) {

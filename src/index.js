@@ -11,7 +11,7 @@ const { attachRoleManagerSystem } = require('./role-manager-system');
 const { attachInstagramUploadListener } = require('./instagram-upload');
 const { handleInstagramInteraction } = require('./instagram-interactions');
 const { attachCallManagement } = require('./call-management-system');
-const { canUseCallPanel, sendCallPanel } = require('./call-management-ui');
+const { executeCallCommand } = require('./commands/call');
 
 const token = process.env.DISCORD_TOKEN;
 if (!token || token === 'your_bot_token') {
@@ -122,11 +122,7 @@ client.on(Events.MessageCreate, async (message) => {
   if (message.author.bot || !message.guild) return;
 
   try {
-    if (/^h!call\s*$/i.test(message.content)) {
-      if (!canUseCallPanel(message.member, message.guild)) return;
-      await sendCallPanel(message);
-      return;
-    }
+    if (await executeCallCommand(message)) return;
 
     if (/^h!rules\s*$/i.test(message.content)) {
       const managerRoleId = config?.rulesManagerRoleId || RULES_MANAGER_ROLE_ID;
@@ -149,6 +145,14 @@ client.on(Events.MessageCreate, async (message) => {
       if (!result.ok) await message.reply(result.message);
     }
   } catch (err) {
+    if (/^h!call\s*$/i.test(message.content)) {
+      console.error('[h!call] Erro no evento messageCreate:', {
+        message: err?.message,
+        code: err?.code,
+        rawError: err?.rawError,
+        stack: err?.stack,
+      });
+    }
     logRulesError('Erro ao executar comando de prefixo ou enviar cartão.', err);
     await message.reply('Não foi possível concluir a ação. Confira as permissões e tente novamente.').catch((replyErr) => {
       logRulesError('Falha ao enviar mensagem de erro do comando.', replyErr);
