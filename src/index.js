@@ -10,6 +10,8 @@ const { buildRulesCard, RULES_MANAGER_ROLE_ID, logRulesError } = require('./rule
 const { attachRoleManagerSystem } = require('./role-manager-system');
 const { attachInstagramUploadListener } = require('./instagram-upload');
 const { handleInstagramInteraction } = require('./instagram-interactions');
+const { attachCallManagement } = require('./call-management-system');
+const { canUseCallPanel, sendCallPanel } = require('./call-management-ui');
 
 const token = process.env.DISCORD_TOKEN;
 if (!token || token === 'your_bot_token') {
@@ -54,6 +56,7 @@ attachVoiceTrafficListener(client, (event) => {
 attachUnbanAllListener(client, config);
 attachRoleManagerSystem(client, config);
 attachInstagramUploadListener(client);
+attachCallManagement(client);
 
 client.on(Events.InteractionCreate, async (interaction) => {
   if (await handleInstagramInteraction(client, interaction)) return;
@@ -119,6 +122,12 @@ client.on(Events.MessageCreate, async (message) => {
   if (message.author.bot || !message.guild) return;
 
   try {
+    if (/^h!call\s*$/i.test(message.content)) {
+      if (!canUseCallPanel(message.member, message.guild)) return;
+      await sendCallPanel(message);
+      return;
+    }
+
     if (/^h!rules\s*$/i.test(message.content)) {
       const managerRoleId = config?.rulesManagerRoleId || RULES_MANAGER_ROLE_ID;
       if (!message.member?.roles?.cache?.has(managerRoleId)) {
