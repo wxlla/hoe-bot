@@ -13,6 +13,7 @@ const { handleInstagramInteraction } = require('./instagram-interactions');
 const { attachCallManagement } = require('./call-management-system');
 const { executeCallCommand } = require('./commands/call');
 const { attachChannelCreateLogs } = require('./channel-create-logs');
+const { attachRoleAddedLogs } = require('./role-added-logs');
 
 const token = process.env.DISCORD_TOKEN;
 if (!token || token === 'your_bot_token') {
@@ -59,6 +60,7 @@ attachRoleManagerSystem(client, config);
 attachInstagramUploadListener(client);
 attachCallManagement(client);
 attachChannelCreateLogs(client);
+attachRoleAddedLogs(client);
 
 client.on(Events.InteractionCreate, async (interaction) => {
   if (await handleInstagramInteraction(client, interaction)) return;
@@ -125,7 +127,6 @@ client.on(Events.MessageCreate, async (message) => {
 
   try {
     if (await executeCallCommand(message)) return;
-
     if (/^h!rules\s*$/i.test(message.content)) {
       const managerRoleId = config?.rulesManagerRoleId || RULES_MANAGER_ROLE_ID;
       if (!message.member?.roles?.cache?.has(managerRoleId)) {
@@ -135,12 +136,10 @@ client.on(Events.MessageCreate, async (message) => {
       await message.channel.send({ components: [buildRulesCard()], flags: MessageFlags.IsComponentsV2 });
       return;
     }
-
     if (/^h!ban(?:\s|$)/i.test(message.content)) {
       await handlePrefixBan(message, client);
       return;
     }
-
     if (/^h!lock(?:\s|$)/i.test(message.content) || /^h!unlock(?:\s|$)/i.test(message.content)) {
       const locked = /^h!lock(?:\s|$)/i.test(message.content);
       const result = await executeLockAction({ channel: message.channel, member: message.member, config, locked });
