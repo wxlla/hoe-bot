@@ -30,13 +30,24 @@ function logError(where, error) {
     message: error?.message,
     code: error?.code,
     rawError: error?.rawError,
+    stack: error?.stack,
   });
 }
 
-function reply(interaction, content) {
+async function reply(interaction, content) {
   const payload = { content, flags: MessageFlags.Ephemeral };
-  if (interaction.deferred || interaction.replied) return interaction.followUp(payload);
-  return interaction.reply(payload);
+  try {
+    if (interaction.deferred) return await interaction.editReply(payload);
+    if (interaction.replied) return await interaction.followUp(payload);
+    return await interaction.reply(payload);
+  } catch (error) {
+    logError('Falha ao enviar resposta da interação', error);
+  }
+}
+
+async function deferIfNeeded(interaction) {
+  if (interaction.deferred || interaction.replied) return;
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 }
 
 function snapshot(channel) {
@@ -113,7 +124,7 @@ function parseOverwrites(record) {
 
 async function restoreCall(channel, record) {
   try {
-    const updates = {
+    await channel.edit({
       userLimit: record.original_user_limit,
       permissionOverwrites: parseOverwrites(record).map((overwrite) => ({
         id: overwrite.id,
@@ -121,8 +132,7 @@ async function restoreCall(channel, record) {
         allow: BigInt(overwrite.allow),
         deny: BigInt(overwrite.deny),
       })),
-    };
-    await channel.edit(updates);
+    });
     if (record.original_name !== channel.name) {
       if (!await safeSetName(channel, record.original_name)) {
         console.warn(`[h!call] Restauração do nome do canal ${channel.id} adiada/limitada.`);
@@ -155,12 +165,13 @@ async function applyConfig(channel, config, { applyName = true } = {}) {
   }
   if (applyName && config.customName && config.customName !== channel.name) {
     if (!await safeSetName(channel, config.customName)) {
-      console.warn(`[h!call] Nome personalizado não aplicado ao canal ${channel.id} (rate limit ou permissão).`);
+      console.warn(`[h!call] Nome personalizado não aplicado ao canal ${channel.id}.`);
     }
   }
   await channel.setUserLimit(config.userLimit);
-  const everyone = channel.guild.roles.everyone;
-  await channel.permissionOverwrites.edit(everyone, { Connect: config.isPrivate ? false : null });
+  await channel.permissionOverwrites.edit(channel.guild.roles.everyone, {
+    Connect: config.isPrivate ? false : null,
+  });
 
   for (const userId of config.allowedUsers) {
     if (!config.blacklist.includes(userId)) {
@@ -171,7 +182,9 @@ async function applyConfig(channel, config, { applyName = true } = {}) {
     await channel.permissionOverwrites.edit(userId, { Connect: false });
     const member = await channel.guild.members.fetch(userId).catch(() => null);
     if (member?.voice?.channelId === channel.id) {
-      await member.voice.disconnect('Blocked by this call configuration').catch(logError.bind(null, 'Falha ao desconectar usuário bloqueado'));
+      await member.voice.disconnect('Blocked by this call configuration').catch((error) => {
+        logError('Falha ao desconectar usuário bloqueado', error);
+      });
     }
   }
 }
@@ -227,6 +240,7 @@ async function handleButton(interaction) {
 
   try {
     if (action === 'call_ver_dono') {
+      await deferIfNeeded(interaction);
       const channel = getVoiceCall(interaction);
       if (!channel) { await reply(interaction, 'Entre em uma call para consultar a posse.'); return true; }
       const record = db.getActiveCall(channel.id);
@@ -246,6 +260,7 @@ async function handleButton(interaction) {
       return true;
     }
 
+    await deferIfNeeded(interaction);
     const owned = await requireOwnedCall(interaction);
     if (!owned) return true;
     const { channel } = owned;
@@ -268,7 +283,7 @@ async function handleButton(interaction) {
     }
   } catch (error) {
     logError(`Falha na ação ${action}`, error);
-    await reply(interaction, 'Não foi possível concluir a ação. Verifique as permissões do bot e tente novamente.').catch(() => null);
+    await reply(interaction, 'Não foi possível concluir a ação. Verifique as permissões do bot e tente novamente.');
   }
   return true;
 }
@@ -276,6 +291,7 @@ async function handleButton(interaction) {
 async function handleModal(interaction) {
   if (!interaction.isModalSubmit() || interaction.customId !== 'call_modal_limite') return false;
   try {
+    await deferIfNeeded(interaction);
     const owned = await requireOwnedCall(interaction);
     if (!owned) return true;
     const raw = interaction.fields.getTextInputValue('limit').trim();
@@ -287,7 +303,7 @@ async function handleModal(interaction) {
     await reply(interaction, 'Limite da call atualizado.');
   } catch (error) {
     logError('Falha ao aplicar limite', error);
-    await reply(interaction, 'Não foi possível alterar o limite. Verifique a permissão ManageChannels.').catch(() => null);
+    await reply(interaction, 'Não foi possível alterar o limite. Verifique a permissão ManageChannels.');
   }
   return true;
 }
@@ -297,6 +313,7 @@ async function handleUserSelect(interaction) {
   const action = interaction.customId.slice('call_select_'.length);
   const targetId = interaction.values[0];
   try {
+    await deferIfNeeded(interaction);
     const owned = await requireOwnedCall(interaction);
     if (!owned) return true;
     const { channel } = owned;
@@ -342,7 +359,7 @@ async function handleUserSelect(interaction) {
     }
   } catch (error) {
     logError(`Falha no seletor ${action}`, error);
-    await reply(interaction, 'Não foi possível concluir a ação. Verifique ManageChannels e MoveMembers.').catch(() => null);
+    await reply(interaction, 'Não foi possível concluir a ação. Verifique ManageChannels e MoveMembers.');
   }
   return true;
 }
@@ -384,7 +401,7 @@ function attachCallManagement(client) {
       await handleUserSelect(interaction);
     } catch (error) {
       logError('Erro não tratado em interação', error);
-      await reply(interaction, 'Não foi possível concluir a ação.').catch(() => null);
+      await reply(interaction, 'Não foi possível concluir a ação.');
     }
   });
   client.on(Events.VoiceStateUpdate, (oldState, newState) => {
