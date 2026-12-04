@@ -57,8 +57,8 @@ async function findCreator(guild, channelId) {
 
 function buildLogMessage(guild, channel, creator) {
   const moderator = creator
-    ? `Moderador(a): <@${creator.id}>\nID: \`${creator.id}\``
-    : 'Moderador(a): Não identificado';
+    ? `Moderador(a):\n<@${creator.id}> (${creator.id})`
+    : 'Moderador(a):\nNão identificado';
 
   return new ContainerBuilder()
     .setAccentColor(0x9b00ff)
