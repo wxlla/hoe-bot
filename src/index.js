@@ -14,6 +14,7 @@ const { attachCallManagement } = require('./call-management-system');
 const { executeCallCommand } = require('./commands/call');
 const { attachChannelCreateLogs } = require('./channel-create-logs');
 const { attachRoleAddedLogs } = require('./role-added-logs');
+const { attachVoiceRankProgression } = require('./voice-rank-progression');
 
 const token = process.env.DISCORD_TOKEN;
 if (!token || token === 'your_bot_token') {
@@ -61,6 +62,7 @@ attachInstagramUploadListener(client);
 attachCallManagement(client);
 attachChannelCreateLogs(client);
 attachRoleAddedLogs(client);
+attachVoiceRankProgression(client);
 
 client.on(Events.InteractionCreate, async (interaction) => {
   if (await handleInstagramInteraction(client, interaction)) return;
