@@ -12,6 +12,7 @@ const { attachInstagramUploadListener } = require('./instagram-upload');
 const { handleInstagramInteraction } = require('./instagram-interactions');
 const { attachCallManagement } = require('./call-management-system');
 const { executeCallCommand } = require('./commands/call');
+const { attachChannelCreateLogs } = require('./channel-create-logs');
 
 const token = process.env.DISCORD_TOKEN;
 if (!token || token === 'your_bot_token') {
@@ -57,6 +58,7 @@ attachUnbanAllListener(client, config);
 attachRoleManagerSystem(client, config);
 attachInstagramUploadListener(client);
 attachCallManagement(client);
+attachChannelCreateLogs(client);
 
 client.on(Events.InteractionCreate, async (interaction) => {
   if (await handleInstagramInteraction(client, interaction)) return;
